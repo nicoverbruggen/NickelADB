@@ -1,0 +1,8 @@
+<RCC>
+  <qresource prefix="/nickeladb">
+    <file alias="adbd" compress="9" threshold="0">payload/adbd</file>
+    <file alias="LICENSE-adbd">payload/LICENSE-adbd</file>
+    <file alias="wired-adb.sh">payload/wired-adb.sh</file>
+    <file alias="storage-handoff.sh">payload/storage-handoff.sh</file>
+  </qresource>
+</RCC>

@@ -53,7 +53,7 @@ NickelADB checks the capabilities of the reader at startup. It requires firmware
 
 Finish any transfers and exit the ADB shell. If you dismissed the storage prompt, unplug and reconnect the cable. Choose **Connect** to switch to normal USB storage. To use ADB again, safely eject, unplug and restart the reader with the enable file in place. Reconnect and dismiss the storage prompt. If ADB fails to start, check `/tmp/kobo-wired-adb.log` on the reader.
 
-To disable ADB, delete `.adds/nickel-adb/enabled` and restart. The package installs a keep-file named `.adds/nickel-adb/uninstall`. To uninstall the plugin and its payload, delete that file, safely eject and restart. Leave the plugin enabled in NickelModManager for this restart so it can perform the removal.
+To disable ADB, delete `.adds/nickel-adb/enabled` and restart. The plugin contains its daemon and helper files and restores them on startup when ADB is enabled. Re-enabling the plugin through NickelModManager also restores any missing helper files on the next boot. The package installs a keep-file named `.adds/nickel-adb/uninstall`. To uninstall the plugin and its payload, delete that file, safely eject and restart. Leave the plugin enabled in NickelModManager for this restart so it can perform the removal.
 
 ## Build from source
 

@@ -27,24 +27,22 @@ test -f NickelHook/NickelHook.mk || { echo "Run git submodule update --init Nick
 docker run --rm -v "$sources/android-tools/core:/core:ro" --pull missing --network none -v "$PWD:/src:ro" -v "$PWD/build:/out" --entrypoint sh "$image" -ec '
 stage=$(mktemp -d)
 trap '\''rm -rf "$stage"'\'' EXIT
-app=$stage/usr/local/Kobo/wired-adb
+app=$stage/plugin/payload
 plugins=$stage/usr/local/Kobo/imageformats
 mkdir -p "$app" "$plugins" "$stage/mnt/onboard/.adds/nickel-adb" "$stage/plugin"
 touch "$stage/mnt/onboard/.adds/nickel-adb/uninstall"
 cd "$stage/plugin"
-cp /src/plugin.cc /src/Makefile .
+cp /src/plugin.cc /src/Makefile /src/payload.qrc .
 mkdir NickelHook
 cp /src/NickelHook/*.c /src/NickelHook/*.h /src/NickelHook/NickelHook.mk NickelHook/
-export PKG_CONFIG_LIBDIR=/tc/qt5/sysroot/usr/lib/pkgconfig
-make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc VERSION=1 all
-arm-linux-gnueabihf-strip -o "$plugins/libnickeladb.so" libnickeladb.so
-cd "$stage"
 sh /src/build-adbd.sh "$app/adbd"
 cp /usr/share/common-licenses/Apache-2.0 "$app/LICENSE-adbd"
 arm-linux-gnueabihf-strip "$app/adbd"
-cd "$app"
-cp /src/wired-adb.sh .
-install -m 755 /src/storage-handoff.sh .
-chmod 644 wired-adb.sh
-tar --owner=0 --group=0 -czf /out/KoboRoot.tmp -C "$stage" ./usr/local/Kobo/wired-adb ./usr/local/Kobo/imageformats/libnickeladb.so ./mnt/onboard/.adds/nickel-adb
+cp /src/wired-adb.sh /src/storage-handoff.sh "$app/"
+export PKG_CONFIG_LIBDIR=/tc/qt5/sysroot/usr/lib/pkgconfig
+make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc RCC="/tc/qt5/sysroot/usr/bin/rcc -name nickeladb_payload" VERSION=1 all
+arm-linux-gnueabihf-strip -o "$plugins/libnickeladb.so" libnickeladb.so
+cp "$app/adbd" /out/adbd
+cd "$stage"
+tar --owner=0 --group=0 -czf /out/KoboRoot.tmp ./usr/local/Kobo/imageformats/libnickeladb.so ./mnt/onboard/.adds/nickel-adb/uninstall
 mv /out/KoboRoot.tmp /out/KoboRoot.tgz'

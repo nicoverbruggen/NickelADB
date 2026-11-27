@@ -1,17 +1,85 @@
 #include "NickelHook.h"
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QProcess>
+#include <QSaveFile>
 #include <QTimer>
+#include <cerrno>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define MARKERS "/mnt/onboard/.adds/nickel-adb/"
-#define SCRIPT "/usr/local/Kobo/wired-adb/wired-adb.sh"
+#define PAYLOAD "/usr/local/Kobo/wired-adb"
+#define SCRIPT PAYLOAD "/wired-adb.sh"
+
+static bool installFile(const char *name, bool executable)
+{
+    const QString path = QStringLiteral(PAYLOAD "/") + QString::fromLatin1(name);
+    QFile resource(QStringLiteral(":/nickeladb/") + QString::fromLatin1(name));
+    if (!resource.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray contents = resource.readAll();
+    if (contents.isEmpty() || resource.error() != QFileDevice::NoError)
+        return false;
+
+    const QByteArray encoded = QFile::encodeName(path);
+    struct stat info;
+    if (lstat(encoded.constData(), &info) == 0) {
+        if (!S_ISREG(info.st_mode))
+            return false;
+        QFile installed(path);
+        const mode_t mode = executable ? 0755 : 0644;
+        if ((info.st_mode & 07777) == mode && info.st_size == contents.size()
+            && installed.open(QIODevice::ReadOnly) && installed.readAll() == contents
+            && installed.error() == QFileDevice::NoError)
+            return true;
+    } else if (errno != ENOENT) {
+        return false;
+    }
+
+    QSaveFile installed(path);
+    auto permissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner
+            | QFileDevice::ReadGroup | QFileDevice::ReadOther;
+    if (executable)
+        permissions |= QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther;
+    return installed.open(QIODevice::WriteOnly) && installed.setPermissions(permissions)
+            && installed.write(contents) == contents.size() && installed.commit();
+}
+
+static bool installPayload()
+{
+    // NickelHook can request removal before the generated resource initializer runs.
+    if (!QFile::exists(QStringLiteral(":/nickeladb/adbd")))
+        Q_INIT_RESOURCE(nickeladb_payload);
+    const QString path = QStringLiteral(PAYLOAD);
+    if (QFileInfo(path).isSymLink() || !QDir().mkpath(path)) {
+        nh_log("Cannot create NickelADB payload directory");
+        return false;
+    }
+    const struct {
+        const char *name;
+        bool executable;
+    } files[] = {
+        { "adbd", true }, { "LICENSE-adbd", false },
+        { "wired-adb.sh", false }, { "storage-handoff.sh", true },
+    };
+    for (const auto &file : files) {
+        if (!installFile(file.name, file.executable)) {
+            nh_log("Cannot restore NickelADB payload file: %s", file.name);
+            return false;
+        }
+    }
+    return true;
+}
 
 static int initialize()
 {
     if (access(MARKERS "enabled", F_OK) == 0 && QCoreApplication::instance()) {
         QTimer::singleShot(0, QCoreApplication::instance(), [] {
-            QProcess::startDetached("/bin/sh", {SCRIPT, "start"}, "/");
+            if (installPayload() && !QProcess::startDetached("/bin/sh", {SCRIPT, "start"}, "/"))
+                nh_log("Cannot start NickelADB helper");
         });
     }
     return 0;
@@ -19,7 +87,10 @@ static int initialize()
 
 static bool removePayload()
 {
-    return QProcess::execute("/bin/sh", {SCRIPT, "uninstall"}) == 0;
+    const QFileInfo payload(QStringLiteral(PAYLOAD));
+    if (!payload.exists() && !payload.isSymLink())
+        return true;
+    return installPayload() && QProcess::execute("/bin/sh", {SCRIPT, "uninstall"}) == 0;
 }
 
 static nh_info info = {
