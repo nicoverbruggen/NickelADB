@@ -1,0 +1,31 @@
+name: Checks
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  qt5:
+    name: Qt5 (firmware 4.x)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Build firmware 4 package
+        run: sh build.sh
+      - name: Install ARM emulator
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - name: Check archive and daemon startup
+        run: sh tests/check-package.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: NickelADB
+          path: build/KoboRoot.tgz
+          if-no-files-found: error
