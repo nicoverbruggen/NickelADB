@@ -49,12 +49,16 @@ exec </dev/null >/tmp/kobo-wired-adb.log 2>&1
 owned=no
 mounted=no
 endpoint_dir=no
+pts_dir=no
+pts_mounted=no
 child=
 cleanup() {
     trap - EXIT HUP INT TERM
     set +e
     if [ "$owned" = yes ] && [ -n "$(cat "$g/UDC")" ]; then echo '' > "$g/UDC"; fi
     if [ -n "$child" ]; then kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi
+    if [ "$pts_mounted" = yes ]; then umount -l /dev/pts; fi
+    if [ "$pts_dir" = yes ]; then rmdir /dev/pts; fi
     if [ "$mounted" = yes ]; then umount "$ep"; fi
     if [ "$endpoint_dir" = yes ]; then rmdir "$ep"; fi
     if [ "$owned" = yes ]; then
@@ -103,6 +107,12 @@ endpoint_dir=yes
 mount -t functionfs wiredadb "$ep"
 mounted=yes
 [ -e "$ep/ep0" ]
+# Nickel can boot without devpts. ADB's interactive shell needs a PTY slave.
+if ! grep -q ' /dev/pts devpts ' /proc/mounts; then
+    if [ ! -d /dev/pts ]; then mkdir /dev/pts; pts_dir=yes; fi
+    mount -t devpts -o mode=620 devpts /dev/pts
+    pts_mounted=yes
+fi
 "$base/adbd" &
 child=$!
 i=0

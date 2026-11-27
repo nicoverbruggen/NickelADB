@@ -104,16 +104,28 @@
          } else {
              count += ret;
          }
-@@ -388,6 +390,8 @@
+@@ -379,6 +381,7 @@
+ {
+     size_t count = 0;
+     int ret;
++    unsigned empty_reads = 0;
+ 
+     do {
+         ret = adb_read(bulk_out, buf + count, length - count);
+@@ -388,7 +391,12 @@
                                             bulk_out, length, count);
                  return ret;
              }
 +        } else if (ret == 0) {
-+            return -1;
++            /* USB hosts can terminate a packet-aligned transfer with a ZLP. */
++            if (++empty_reads > 8) return -1;
++            continue;
          } else {
++            empty_reads = 0;
              count += ret;
          }
-@@ -449,7 +453,7 @@
+     } while (count < length);
+@@ -449,7 +457,7 @@
  
      h->control  = -1;
      h->bulk_out = -1;
@@ -122,7 +134,7 @@
  
      adb_cond_init(&h->notify, 0);
      adb_mutex_init(&h->lock, 0);
-@@ -462,10 +466,7 @@
+@@ -462,10 +470,7 @@
  
  void usb_init()
  {
@@ -136,7 +148,17 @@
  void usb_cleanup()
 --- a/adb/services.c
 +++ b/adb/services.c
-@@ -334,7 +334,7 @@
+@@ -267,7 +267,8 @@
+     char *devname;
+     int ptm;
+ 
+-    ptm = unix_open("/dev/ptmx", O_RDWR); // | O_NOCTTY);
++    ptm = unix_open("/dev/ptmx", O_RDWR | O_NOCTTY);
++    if (ptm < 0) ptm = unix_open("/dev/pts/ptmx", O_RDWR | O_NOCTTY);
+     if(ptm < 0){
+         printf("[ cannot open /dev/ptmx - %s ]\n",strerror(errno));
+         return -1;
+@@ -334,7 +335,7 @@
  #if ADB_HOST
  #define SHELL_COMMAND "/bin/sh"
  #else
@@ -145,7 +167,7 @@
  #endif
  
  #if !ADB_HOST
-@@ -382,6 +382,7 @@
+@@ -382,6 +383,7 @@
      }
      D("create_subprocess() ret_fd=%d pid=%d\n", ret_fd, pid);
  
@@ -153,7 +175,7 @@
      sti = malloc(sizeof(stinfo));
      if(sti == 0) fatal("cannot allocate stinfo");
      sti->func = subproc_waiter_service;
-@@ -402,94 +403,14 @@
+@@ -402,94 +404,14 @@
  
  int service_to_fd(const char *name)
  {
