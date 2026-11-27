@@ -1,0 +1,118 @@
+#!/bin/sh
+set -eu
+umask 077
+base=/usr/local/Kobo/wired-adb
+run=/tmp/kobo-wired-adb
+g=/sys/kernel/config/usb_gadget/kobo_wired_adb
+ep=/dev/usb-ffs/adb
+stock=/usr/local/Kobo/udev/usb
+markers=/mnt/onboard/.adds/nickel-adb
+stop_session() {
+    [ -d "$run" ] || return 0
+    [ -s "$run/pid" ] || return 1
+    read -r pid < "$run/pid"
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(tr '\000' ' ' < "/proc/$pid/cmdline")" = "/bin/sh $base/wired-adb.sh session " ] || return 1
+    kill -TERM "$pid" || return 1
+    i=0
+    while [ -d "$run" ]; do
+        [ "$i" -lt 10 ] || return 1
+        sleep 1
+        i=$((i+1))
+    done
+}
+
+case "${1:-}" in
+start) [ -f "$markers/enabled" ] || exit 0; exec /usr/bin/setsid /bin/sh "$base/wired-adb.sh" session ;;
+stop) stop_session; exit ;;
+uninstall)
+    stop_session
+    [ -f /mnt/onboard/.kobo/version ] || exit 1
+    [ ! -d "$g" ] && [ ! "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
+    mkdir "$run" || exit 1
+    trap 'rmdir "$run"' EXIT
+    rm -f "$markers/enabled" "$base/LICENSE-adbd" "$base/usb-only" "$base/adbd" "$base/storage-handoff.sh"
+    for lib in libbsd.so.0 libcrypto.so.3 libmd.so.0 libc.so.6 ld-linux-armhf.so.3; do
+        rm -f "$base/lib/$lib"
+    done
+    rm -f "$base/wired-adb.sh"
+    [ ! -d "$base/lib" ] || rmdir "$base/lib"
+    rmdir "$base"
+    rmdir "$markers" 2>/dev/null || :
+    exit ;;
+session) ;;
+*) exit 2 ;;
+esac
+
+mkdir "$run"
+exec </dev/null >/tmp/kobo-wired-adb.log 2>&1
+owned=no
+mounted=no
+endpoint_dir=no
+child=
+cleanup() {
+    trap - EXIT HUP INT TERM
+    set +e
+    if [ "$owned" = yes ] && [ -n "$(cat "$g/UDC")" ]; then echo '' > "$g/UDC"; fi
+    if [ -n "$child" ]; then kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi
+    if [ "$mounted" = yes ]; then umount "$ep"; fi
+    if [ "$endpoint_dir" = yes ]; then rmdir "$ep"; fi
+    if [ "$owned" = yes ]; then
+        rm -f "$g/configs/c.1/ffs.wiredadb"
+        for d in functions/ffs.wiredadb configs/c.1 strings/0x409; do
+            [ ! -d "$g/$d" ] || rmdir "$g/$d"
+        done
+        rmdir "$g"
+    fi
+    if [ ! -d "$g" ] && [ "$stock" -ef "$base/storage-handoff.sh" ]; then
+        umount -l "$stock"
+    fi
+    rm -f "$run/pid"
+    rmdir "$run"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+echo "$$" > "$run/pid"
+version=$(cut -d, -f3 /mnt/onboard/.kobo/version)
+case "$version" in 4.*) ;; *) echo "Unsupported firmware"; exit 1;; esac
+# A single controller is unambiguous. Probe the actual gadget function and
+# endpoints below before changing the stock USB helper or binding the UDC.
+set -- /sys/class/udc/*
+[ "$#" -eq 1 ] && [ -d "$1" ] && [ -d "${g%/*}" ] || { echo "Unsupported USB controller"; exit 1; }
+udc=${1##*/}
+[ -f "$stock" ] && [ ! "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
+for other in "${g%/*}"/*/UDC; do
+    [ ! -f "$other" ] || [ -z "$(cat "$other")" ] || { echo "USB already in use"; exit 1; }
+done
+mkdir "$g"
+owned=yes
+echo 0x2237 > "$g/idVendor"
+# USB identity of the debugging gadget. The firmware sets its own storage ID.
+echo 0x4237 > "$g/idProduct"
+mkdir "$g/strings/0x409"
+serial=$(cut -d, -f1 /mnt/onboard/.kobo/version)
+[ -n "$serial" ]
+echo "$serial" > "$g/strings/0x409/serialnumber"
+echo Kobo > "$g/strings/0x409/manufacturer"
+echo "NickelADB" > "$g/strings/0x409/product"
+mkdir "$g/configs/c.1" "$g/functions/ffs.wiredadb"
+ln -s "$g/functions/ffs.wiredadb" "$g/configs/c.1/ffs.wiredadb"
+mkdir -p /dev/usb-ffs
+mkdir "$ep"
+endpoint_dir=yes
+mount -t functionfs wiredadb "$ep"
+mounted=yes
+[ -e "$ep/ep0" ]
+"$base/adbd" &
+child=$!
+i=0
+until [ -e "$ep/ep1" ] && [ -e "$ep/ep2" ]; do
+    kill -0 "$child" && [ "$i" -lt 10 ] || { echo "ADB endpoint setup failed"; exit 1; }
+    sleep 1
+    i=$((i+1))
+done
+mount -o bind "$base/storage-handoff.sh" "$stock"
+[ "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
+[ -f "$markers/enabled" ] && [ -f "$markers/uninstall" ] || exit 1
+echo "$udc" > "$g/UDC"
+wait "$child"
