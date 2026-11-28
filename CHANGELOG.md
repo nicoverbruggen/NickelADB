@@ -4,6 +4,7 @@
 
 - Provide wired ADB shell and file transfers on compatible Kobo readers running firmware 4.x.
 - Restore the wired ADB connection after unplugging and reconnecting the cable.
+- Mount configfs automatically when the firmware leaves it unmounted.
 - Support ADB during and after USB storage when the kernel supports both USB functions and the reader exports a single FAT user partition.
 - Restore missing ADB runtime files when the plugin is re-enabled.
 - Set up a terminal for ADB shell when Nickel boots without devpts.

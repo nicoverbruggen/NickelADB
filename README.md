@@ -47,7 +47,7 @@ adb -d shell rm /tmp/nickeladb-example.txt
 
 ## Compatibility
 
-NickelADB checks the capabilities of the reader at startup. It requires firmware 4.x, a single available USB device controller, a mounted configfs gadget tree, FunctionFS support for ADB and the stock USB storage helper. It leaves a busy controller alone.
+NickelADB checks the capabilities of the reader at startup. It requires firmware 4.x, a single available USB device controller, kernel support for configfs USB gadgets and FunctionFS, and the stock USB storage helper. It mounts configfs if firmware has left the standard mount point unused. It leaves a busy controller alone.
 
 ## USB storage and removal
 

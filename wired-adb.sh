@@ -47,6 +47,7 @@ esac
 mkdir "$run"
 exec </dev/null >/tmp/kobo-wired-adb.log 2>&1
 owned=no
+configfs_mounted=no
 mounted=no
 endpoint_dir=no
 pts_dir=no
@@ -79,6 +80,11 @@ cleanup() {
     if [ ! -d "$g" ] && [ "$stock" -ef "$base/storage-handoff.sh" ]; then
         umount -l "$stock"
     fi
+    if [ "$configfs_mounted" = yes ]; then
+        set -- "${g%/*}"/*
+        # Another USB gadget may have appeared after this session started.
+        if [ "$#" -eq 1 ] && [ ! -e "$1" ]; then umount /sys/kernel/config; fi
+    fi
     rm -f "$run/pid" "$run/composite" "$run/composite-stopping" "$run/usb.lock"
     rmdir "$run"
 }
@@ -90,9 +96,21 @@ case "$version" in 4.*) ;; *) echo "Unsupported firmware"; exit 1;; esac
 # A single controller is unambiguous. Probe the actual gadget function and
 # endpoints below before changing the stock USB helper or binding the UDC.
 set -- /sys/class/udc/*
-[ "$#" -eq 1 ] && [ -d "$1" ] && [ -d "${g%/*}" ] || { echo "Unsupported USB controller"; exit 1; }
+[ "$#" -eq 1 ] && [ -d "$1" ] || { echo "Unsupported USB controller"; exit 1; }
 udc=${1##*/}
 [ -f "$stock" ] && [ ! "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
+if [ ! -d "${g%/*}" ]; then
+    if [ ! -d /sys/kernel/config ] || grep -q ' /sys/kernel/config ' /proc/mounts; then
+        echo "USB gadget configfs unavailable"
+        exit 1
+    fi
+    if ! mount -t configfs none /sys/kernel/config; then
+        echo "Cannot mount USB gadget configfs"
+        exit 1
+    fi
+    configfs_mounted=yes
+    [ -d "${g%/*}" ] || { echo "USB gadget configfs unavailable"; exit 1; }
+fi
 for other in "${g%/*}"/*/UDC; do
     [ ! -f "$other" ] || [ -z "$(cat "$other")" ] || { echo "USB already in use"; exit 1; }
 done
