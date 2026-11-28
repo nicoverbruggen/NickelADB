@@ -51,7 +51,9 @@ NickelADB checks the capabilities of the reader at startup. It requires firmware
 
 ## USB storage and removal
 
-Finish any transfers and exit the ADB shell. If you dismissed the storage prompt, unplug and reconnect the cable. Choose **Connect** to switch to normal USB storage. To use ADB again, safely eject, unplug and restart the reader with the enable file in place. Reconnect and dismiss the storage prompt. If ADB fails to start, check `/tmp/kobo-wired-adb.log` on the reader.
+If you unplug and reconnect without entering USB storage, open a new ADB shell after reconnecting. Commands and transfers from the previous session are interrupted.
+
+Finish any ADB transfers and exit shells that are using user storage. If you dismissed the storage prompt, unplug and reconnect the cable. Choose **Connect** to switch to USB storage. Safely eject before unplugging. On the Clara BW running 4.46.23852, storage and ADB share one USB gadget. ADB sessions can disconnect briefly when storage starts or stops. While the computer has the storage volume mounted, Nickel and ADB shells cannot use its files. On other readers, unplug and restart with the enable file in place to restore ADB after using storage. If ADB fails to start, check `/tmp/kobo-wired-adb.log` on the reader.
 
 To disable ADB, delete `.adds/nickel-adb/enabled` and restart. The plugin contains its daemon and helper files and restores them on startup when ADB is enabled. Re-enabling the plugin through NickelModManager also restores any missing helper files on the next boot. The package installs a keep-file named `.adds/nickel-adb/uninstall`. To uninstall the plugin and its payload, delete that file, safely eject and restart. Leave the plugin enabled in NickelModManager for this restart so it can perform the removal.
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the USB gadget bound when the cable is unplugged so a new ADB session can connect when the cable returns.
+- Keep wired ADB available during and after USB storage on the Clara BW running firmware 4.46.23852.
 - Embed the wired ADB daemon and helpers so re-enabling the plugin restores missing runtime files.
 
 - Provide USB ADB shell and file transfers on compatible firmware 4 readers.

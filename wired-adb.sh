@@ -55,7 +55,15 @@ child=
 cleanup() {
     trap - EXIT HUP INT TERM
     set +e
-    if [ "$owned" = yes ] && [ -n "$(cat "$g/UDC")" ]; then echo '' > "$g/UDC"; fi
+    if [ -f "$run/composite" ]; then
+        # Keep the helper in place until a pending export is safely detached.
+        if ! /bin/sh "$base/storage-handoff.sh" cleanup-composite; then
+            echo "Unable to release composite storage"
+            return
+        fi
+    elif [ "$owned" = yes ] && [ -n "$(cat "$g/UDC")" ]; then
+        echo '' > "$g/UDC"
+    fi
     if [ -n "$child" ]; then kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi
     if [ "$pts_mounted" = yes ]; then umount -l /dev/pts; fi
     if [ "$pts_dir" = yes ]; then rmdir /dev/pts; fi
@@ -71,7 +79,7 @@ cleanup() {
     if [ ! -d "$g" ] && [ "$stock" -ef "$base/storage-handoff.sh" ]; then
         umount -l "$stock"
     fi
-    rm -f "$run/pid"
+    rm -f "$run/pid" "$run/composite" "$run/composite-stopping" "$run/usb.lock"
     rmdir "$run"
 }
 trap cleanup EXIT
@@ -124,5 +132,11 @@ done
 mount -o bind "$base/storage-handoff.sh" "$stock"
 [ "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
 [ -f "$markers/enabled" ] && [ -f "$markers/uninstall" ] || exit 1
+# Enable composite storage only on the device and firmware validated for it.
+if [ "$udc" = 11211000.usb ] && [ "$version" = 4.46.23852 ] &&
+    [ "$(awk -F, '{print $NF}' /mnt/onboard/.kobo/version)" = 00000000-0000-0000-0000-000000000391 ] &&
+    [ ! -e "${g%/*}/g1" ] && command -v flock >/dev/null; then
+    touch "$run/composite"
+fi
 echo "$udc" > "$g/UDC"
 wait "$child"

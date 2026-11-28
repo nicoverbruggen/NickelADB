@@ -95,7 +95,155 @@
 +}
 --- a/adbd/usb_linux_client.c
 +++ b/adbd/usb_linux_client.c
-@@ -351,6 +351,8 @@
+@@ -51,6 +51,7 @@
+
+     // FunctionFS
+     int control;
++    int enable_pending;
+     int bulk_out; /* "out" from the host's perspective => source for adbd */
+     int bulk_in;  /* "in" from the host's perspective => sink for adbd */
+ };
+@@ -260,85 +261,67 @@
+ }
+
+
+-static void init_functionfs(struct usb_handle *h)
+-{
+-    ssize_t ret;
+-
+-    D("OPENING %s\n", USB_FFS_ADB_EP0);
+-    h->control = adb_open(USB_FFS_ADB_EP0, O_RDWR);
+-    if (h->control < 0) {
+-        D("[ %s: cannot open control endpoint: errno=%d]\n", USB_FFS_ADB_EP0, errno);
+-        goto err;
+-    }
+-
+-    ret = adb_write(h->control, &descriptors, sizeof(descriptors));
+-    if (ret < 0) {
+-        D("[ %s: write descriptors failed: errno=%d ]\n", USB_FFS_ADB_EP0, errno);
+-        goto err;
+-    }
+-
+-    ret = adb_write(h->control, &strings, sizeof(strings));
+-    if (ret < 0) {
+-        D("[ %s: writing strings failed: errno=%d]\n", USB_FFS_ADB_EP0, errno);
+-        goto err;
+-    }
+-
+-    h->bulk_out = adb_open(USB_FFS_ADB_OUT, O_RDWR);
+-    if (h->bulk_out < 0) {
+-        D("[ %s: cannot open bulk-out ep: errno=%d ]\n", USB_FFS_ADB_OUT, errno);
+-        goto err;
+-    }
+-
+-    h->bulk_in = adb_open(USB_FFS_ADB_IN, O_RDWR);
+-    if (h->bulk_in < 0) {
+-        D("[ %s: cannot open bulk-in ep: errno=%d ]\n", USB_FFS_ADB_IN, errno);
+-        goto err;
+-    }
+-
+-    return;
+-
+-err:
+-    if (h->bulk_in > 0) {
+-        adb_close(h->bulk_in);
+-        h->bulk_in = -1;
+-    }
+-    if (h->bulk_out > 0) {
+-        adb_close(h->bulk_out);
+-        h->bulk_out = -1;
+-    }
+-    if (h->control > 0) {
+-        adb_close(h->control);
+-        h->control = -1;
+-    }
+-    return;
+-}
+-
+ static void *usb_ffs_open_thread(void *x)
+ {
+-    struct usb_handle *usb = (struct usb_handle *)x;
+-
+-    while (1) {
+-        // wait until the USB device needs opening
++    usb_handle *usb = x;
++
++    for (;;) {
+         adb_mutex_lock(&usb->lock);
+-        while (usb->control != -1)
++        // Both transport workers must exit before we reuse the handle.
++        while (!usb->enable_pending || usb->bulk_out >= 0)
+             adb_cond_wait(&usb->notify, &usb->lock);
++        usb->enable_pending = 0;
++        usb->bulk_out = adb_open(USB_FFS_ADB_OUT, O_RDWR);
++        usb->bulk_in = adb_open(USB_FFS_ADB_IN, O_RDWR);
++        if (usb->bulk_out < 0 || usb->bulk_in < 0)
++            fatal_errno("cannot open FunctionFS bulk endpoints");
+         adb_mutex_unlock(&usb->lock);
+
+-        while (1) {
+-            init_functionfs(usb);
+-
+-            if (usb->control >= 0)
+-                break;
+-
+-            adb_sleep_ms(1000);
++        register_usb_transport(usb, 0, 0, 1);
++    }
++}
++
++static void *usb_ffs_event_thread(void *x)
++{
++    usb_handle *usb = x;
++
++    usb->control = adb_open(USB_FFS_ADB_EP0, O_RDWR);
++    if (usb->control < 0)
++        fatal_errno("cannot open FunctionFS control endpoint");
++
++    if (adb_write(usb->control, &descriptors, sizeof(descriptors)) != sizeof(descriptors) ||
++        adb_write(usb->control, &strings, sizeof(strings)) != sizeof(strings))
++        fatal_errno("cannot initialize FunctionFS descriptors");
++
++    // Keep ep0 open until the daemon stops. Closing the last FunctionFS
++    // file can unregister the gadget even while configfs still exists.
++    for (;;) {
++        struct usb_functionfs_event event;
++        ssize_t size = adb_read(usb->control, &event, sizeof(event));
++        if (size < 0 && (errno == EINTR || errno == EIDRM))
++            continue;
++        if (size != sizeof(event))
++            fatal_errno("cannot read FunctionFS event");
++
++        switch (event.type) {
++        case FUNCTIONFS_ENABLE:
++        case FUNCTIONFS_DISABLE:
++        case FUNCTIONFS_UNBIND:
++            adb_mutex_lock(&usb->lock);
++            usb->enable_pending = event.type == FUNCTIONFS_ENABLE;
++            adb_cond_signal(&usb->notify);
++            adb_mutex_unlock(&usb->lock);
++            break;
++        case FUNCTIONFS_SETUP:
++            // ADB has no control requests of its own. Stall the request
++            // by using the opposite I/O direction.
++            if (event.u.setup.bRequestType & USB_DIR_IN)
++                adb_read(usb->control, &event, 0);
++            else
++                adb_write(usb->control, &event, 0);
++            break;
+         }
+-
+-        D("[ usb_thread - registering device ]\n");
+-        register_usb_transport(usb, 0, 0, 1);
+-    }
+-
+-    // never gets here
+-    return 0;
++    }
+ }
+
+ static int bulk_write(int bulk_in, const char *buf, size_t length)
+@@ -351,6 +334,8 @@
          if (ret < 0) {
              if (errno != EINTR)
                  return ret;
@@ -104,15 +252,15 @@
          } else {
              count += ret;
          }
-@@ -379,6 +381,7 @@
+@@ -379,6 +364,7 @@
  {
      size_t count = 0;
      int ret;
 +    unsigned empty_reads = 0;
- 
+
      do {
          ret = adb_read(bulk_out, buf + count, length - count);
-@@ -388,7 +391,12 @@
+@@ -388,7 +374,12 @@
                                             bulk_out, length, count);
                  return ret;
              }
@@ -125,17 +273,53 @@
              count += ret;
          }
      } while (count < length);
-@@ -449,7 +457,7 @@
- 
+@@ -413,25 +404,9 @@
+
+ static void usb_ffs_kick(usb_handle *h)
+ {
+-    int err;
+-
+-    err = ioctl(h->bulk_in, FUNCTIONFS_CLEAR_HALT);
+-    if (err < 0)
+-        D("[ kick: source (fd=%d) clear halt failed (%d) ]", h->bulk_in, errno);
+-
+-    err = ioctl(h->bulk_out, FUNCTIONFS_CLEAR_HALT);
+-    if (err < 0)
+-        D("[ kick: sink (fd=%d) clear halt failed (%d) ]", h->bulk_out, errno);
+-
+-    adb_mutex_lock(&h->lock);
+-    adb_close(h->control);
+-    adb_close(h->bulk_out);
+-    adb_close(h->bulk_in);
+-    h->control = h->bulk_out = h->bulk_in = -1;
+-
+-    // notify usb_ffs_open_thread that we are disconnected
+-    adb_cond_signal(&h->notify);
+-    adb_mutex_unlock(&h->lock);
++    // On cable loss FunctionFS disables the endpoints and cancels bulk I/O.
++    // Leave the files open until neither transport worker can use them.
++    (void) h;
+ }
+
+ static void usb_ffs_init()
+@@ -449,7 +424,7 @@
+
      h->control  = -1;
      h->bulk_out = -1;
 -    h->bulk_out = -1;
 +    h->bulk_in  = -1;
- 
+
      adb_cond_init(&h->notify, 0);
      adb_mutex_init(&h->lock, 0);
-@@ -462,10 +470,7 @@
- 
+@@ -458,14 +433,14 @@
+     if (adb_thread_create(&tid, usb_ffs_open_thread, h)){
+         fatal_errno("[ cannot create usb thread ]\n");
+     }
++    if (adb_thread_create(&tid, usb_ffs_event_thread, h)) {
++        fatal_errno("cannot create FunctionFS event thread");
++    }
+ }
+
  void usb_init()
  {
 -    if (access(USB_FFS_ADB_EP0, F_OK) == 0)
@@ -144,8 +328,23 @@
 -        usb_adb_init();
 +    usb_ffs_init();
  }
- 
+
  void usb_cleanup()
+@@ -483,6 +458,14 @@
+ }
+ int usb_close(usb_handle *h)
+ {
++    if (h->kick == usb_ffs_kick) {
++        adb_mutex_lock(&h->lock);
++        adb_close(h->bulk_out);
++        adb_close(h->bulk_in);
++        h->bulk_out = h->bulk_in = -1;
++        adb_cond_signal(&h->notify);
++        adb_mutex_unlock(&h->lock);
++    }
+     return 0;
+ }
+
 --- a/adb/services.c
 +++ b/adb/services.c
 @@ -267,7 +267,8 @@
