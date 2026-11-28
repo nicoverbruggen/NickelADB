@@ -132,11 +132,6 @@ done
 mount -o bind "$base/storage-handoff.sh" "$stock"
 [ "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
 [ -f "$markers/enabled" ] && [ -f "$markers/uninstall" ] || exit 1
-# Enable composite storage only on the device and firmware validated for it.
-if [ "$udc" = 11211000.usb ] && [ "$version" = 4.46.23852 ] &&
-    [ "$(awk -F, '{print $NF}' /mnt/onboard/.kobo/version)" = 00000000-0000-0000-0000-000000000391 ] &&
-    [ ! -e "${g%/*}/g1" ] && command -v flock >/dev/null; then
-    touch "$run/composite"
-fi
+/bin/sh "$base/storage-handoff.sh" prepare-composite "$udc" || :
 echo "$udc" > "$g/UDC"
 wait "$child"

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Firmware 4's stock helper owns a separate gadget. On the supported Clara BW
-# firmware, NickelADB's gadget owns both functions and handles the storage LUN.
+# Firmware 4's stock helper owns a separate gadget. Where the kernel and
+# storage layout allow it, NickelADB uses one gadget for both USB functions.
 set -eu
 umask 077
 base=/usr/local/Kobo/wired-adb
@@ -8,14 +8,64 @@ stock=/usr/local/Kobo/udev/usb
 g=/sys/kernel/config/usb_gadget/kobo_wired_adb
 run=/tmp/kobo-wired-adb
 onboard=/mnt/onboard
-partition=/dev/mmcblk0p12
-controller=11211000.usb
 mass_storage=$g/functions/mass_storage.0
 link=$g/configs/c.1/mass_storage.0
 lun=$mass_storage/lun.0
 
 mounted() {
     grep -q ' /mnt/onboard ' /proc/mounts
+}
+
+block_mounted() {
+    # The device number catches aliases and bind mounts of the same partition.
+    awk -v device="$device_number" '$3 == device { found = 1 } END { exit !found }' /proc/self/mountinfo
+}
+
+layout_supported() {
+    if grep -q ' /mnt/sd ' /proc/mounts; then return 1; fi
+    awk -v device="$device_number" '
+        $3 == device { count++; if ($5 != "/mnt/onboard") other = 1 }
+        END { exit (count != 1 || other) }
+    ' /proc/self/mountinfo || return 1
+    case "${PLATFORM:-}" in
+        mt811*) return 0 ;; # Stock MediaTek only exports onboard storage.
+    esac
+    # The legacy helper exports all non-EFI FAT volumes. Let it keep handling
+    # the connection when it has another volume to export.
+    volumes=$(blkid) || return 1
+    printf '%s\n' "$volumes" | awk -v onboard="$partition:" '
+        /TYPE="vfat"/ && !/EFI/ {
+            if ($1 != onboard) other = 1
+            else found = 1
+        }
+        END { exit (!found || other) }
+    '
+}
+
+prepare_composite() {
+    controller=$1
+    command -v flock >/dev/null && command -v dosfsck >/dev/null &&
+        [ -x /usr/local/Kobo/udev/plug ] || return 1
+    partition=$(awk '$2 == "/mnt/onboard" && $3 == "vfat" { print $1 }' /proc/mounts)
+    printf '%s\n' "$partition" | grep -q '^/dev/mmcblk[0-9][0-9]*p[0-9][0-9]*$' &&
+        [ -b "$partition" ] || return 1
+    device_number=$(cat "/sys/class/block/${partition##*/}/dev") || return 1
+    printf '%s\n' "$device_number" | grep -q '^[0-9][0-9]*:[0-9][0-9]*$' &&
+        block_mounted && layout_supported || return 1
+
+    # Probe the actual configfs function without linking it or giving it a disk.
+    mkdir "$mass_storage" || return 1
+    supported=no
+    if [ -w "$lun/file" ] && echo 1 > "$lun/removable" &&
+        [ "$(cat "$lun/removable")" = 1 ]; then
+        supported=yes
+    fi
+    rmdir "$mass_storage" && [ "$supported" = yes ] || return 1
+    printf '%s %s %s\n' "$controller" "$partition" "$device_number" > "$run/composite"
+}
+
+load_composite() {
+    read -r controller partition device_number < "$run/composite"
 }
 
 offline() {
@@ -46,6 +96,7 @@ restore_onboard() {
         grep -q "^$partition $onboard vfat " /proc/mounts
         return
     fi
+    if block_mounted; then return 1; fi
     # Keep the stock repair and mount options, and leave an unrepaired volume
     # detached so neither the host nor the reader can write to it.
     dosfsck -a -w "$partition" || dosfsck -a -w "$partition" ||
@@ -86,9 +137,9 @@ add_storage() {
     # A lazy unmount could leave Nickel or an ADB shell writing through an
     # open file. Only a complete unmount permits export.
     umount "$onboard" || return 1
-    if ! mounted && offline &&
+    if ! mounted && ! block_mounted && offline &&
         mkdir "$mass_storage" && echo 1 > "$lun/removable" &&
-        ! mounted &&
+        ! mounted && ! block_mounted &&
         echo "$partition" > "$lun/file" &&
         [ "$(cat "$lun/file")" = "$partition" ] &&
         ln -s "$mass_storage" "$link" && online; then
@@ -113,6 +164,7 @@ remove_storage() {
 }
 
 case "${1:-}" in
+    prepare-composite) prepare_composite "$2"; exit ;;
     watch-eject)
         case "${2:-}" in "$run"/storage-export.??????) watch_eject "$2"; exit ;; esac
         exit 1 ;;
@@ -120,6 +172,7 @@ case "${1:-}" in
         [ -f "$run/composite" ] || exit 1
         exec 9>"$run/usb.lock"
         flock -x 9
+        load_composite
         touch "$run/composite-stopping"
         detach_storage && restore_onboard
         exit ;;
@@ -128,13 +181,20 @@ esac
 if [ -f "$run/composite" ]; then
     exec 9>"$run/usb.lock"
     flock -x 9
-    [ -f "$run/composite" ] || exit 1
+    load_composite
     if [ -f "$run/composite-stopping" ]; then
         [ "${ACTION:-}" = remove ] && detach_storage && restore_onboard
         exit
     fi
     case "${ACTION:-}" in
-        add) add_storage; exit ;;
+        add)
+            if [ -L "$link" ] || layout_supported; then
+                add_storage
+                exit
+            fi
+            # The layout may change after startup, for example when an SD
+            # card is inserted. Let stock handle the new set of volumes.
+            exec 9>&- ;;
         remove) remove_storage; exit ;;
         *) exit 0 ;;
     esac
