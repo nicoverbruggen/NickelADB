@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+test -f NickelHook/NickelHook.mk || { echo "Run git submodule update --init NickelHook" >&2; exit 1; }
 mkdir -p build
 image='ghcr.io/nicoverbruggen/kobuild:qt5-v0.5.3@sha256:cfb68715d110d02e91df589f1e8940e9781a91d88b2aaee536f5f3830876fb25'
 mkdir -p build/android-tools
@@ -23,7 +24,6 @@ tar -xf build/android-tools/android-tools_4.2.2+git20130218-3ubuntu41.debian.tar
 (cd "$sources/android-tools" && patch -s -p1 < ../debian/patches/add_adbd.patch)
 mod_dir=$PWD
 (cd "$sources/android-tools/core" && patch -s -p1 < "$mod_dir/usb-transport.patch" && cp adb/services.c adbd/services.c)
-test -f NickelHook/NickelHook.mk || { echo "Run git submodule update --init NickelHook" >&2; exit 1; }
 docker run --rm -v "$sources/android-tools/core:/core:ro" --pull missing --network none -v "$PWD:/src:ro" -v "$PWD/build:/out" --entrypoint sh "$image" -ec '
 stage=$(mktemp -d)
 trap '\''rm -rf "$stage"'\'' EXIT
