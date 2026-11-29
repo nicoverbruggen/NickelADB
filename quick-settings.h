@@ -43,4 +43,5 @@ private:
     QPixmap switchOff;
     QFile usbState;
     QStringList connectorStates;
+    QStringList usbSupplyStates;
 };

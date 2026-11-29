@@ -231,6 +231,13 @@ DebugSettings::DebugSettings(QLabel *icon)
                 connectorStates.append(path + "/state");
         }
     }
+    const QDir supplies("/sys/class/power_supply");
+    for (const auto &entry : supplies.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString path = entry.absoluteFilePath();
+        QFile type(path + "/type");
+        if (type.open(QIODevice::ReadOnly) && type.read(64).trimmed() == "USB")
+            usbSupplyStates.append(path + "/online");
+    }
     QDir controllers("/sys/class/udc");
     const auto devices = controllers.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     if (devices.size() == 1) {
@@ -312,12 +319,23 @@ bool DebugSettings::cableConnected(const QByteArray &state) const
         if (value == "1") return true;
         if (value == "0") found = true;
     }
+    if (found) return false;
+    for (const auto &path : usbSupplyStates) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        bool valid = false;
+        const int online = file.read(16).trimmed().toInt(&valid);
+        if (!valid || online < 0) continue;
+        // Some USB supplies report 2 while connected, even with the gadget suspended.
+        if (online > 0) return true;
+        found = true;
+    }
     return !found && usbPlugged && usbPlugged(hardware);
 }
 
 void DebugSettings::watchCable(QWidget *view)
 {
-    if (connectorStates.isEmpty()) return;
+    if (connectorStates.isEmpty() && usbSupplyStates.isEmpty()) return;
     // Some connectors only send uevents. Recheck while a cable-dependent
     // control is visible, including while the gadget is disabled.
     auto timer = new QTimer(view);
@@ -341,7 +359,7 @@ void DebugSettings::refresh()
     const bool configured = usb == "configured";
     bool onboard = QFileInfo::exists("/mnt/onboard/.kobo/version");
     bool wanted = active || (onboard && QFileInfo::exists(enabled));
-    const int appearance = !wanted ? 0 : active && configured ? 2 : 1;
+    const int appearance = !wanted ? 0 : active && cable ? 2 : 1;
     if (!button->property("adbAppearance").isValid() || button->property("adbAppearance").toInt() != appearance) {
         // Nickel bottom-aligns square icon assets within the taller tap area.
         const int side = button->width();
@@ -368,6 +386,8 @@ void DebugSettings::refresh()
         detail = "USB debugging could not be changed. Try again.";
     else if (configured)
         detail = active ? "Computer connected. ADB is ready." : "Computer connected. ADB is unavailable.";
+    else if (cable && active)
+        detail = "USB cable connected. ADB is ready.";
     else if (usb == "suspended")
         detail = "USB connection suspended.";
     else if (cable)
