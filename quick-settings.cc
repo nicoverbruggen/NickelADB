@@ -220,6 +220,17 @@ DebugSettings::DebugSettings(QLabel *icon)
         connect(hardware, SIGNAL(usb_plugged()), this, SLOT(refresh()), Qt::QueuedConnection);
         connect(hardware, SIGNAL(usb_unplugged()), this, SLOT(refresh()), Qt::QueuedConnection);
     }
+    // extcon describes the physical connector even after the USB gadget is unbound.
+    const QDir connectors("/sys/class/extcon");
+    for (const auto &entry : connectors.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QDir connector(entry.absoluteFilePath());
+        for (const auto &port : connector.entryList({"cable.*"}, QDir::Dirs)) {
+            const QString path = connector.filePath(port);
+            QFile name(path + "/name");
+            if (name.open(QIODevice::ReadOnly) && name.read(64).trimmed() == "USB")
+                connectorStates.append(path + "/state");
+        }
+    }
     QDir controllers("/sys/class/udc");
     const auto devices = controllers.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     if (devices.size() == 1) {
@@ -292,7 +303,26 @@ QByteArray DebugSettings::controllerState()
 
 bool DebugSettings::cableConnected(const QByteArray &state) const
 {
-    return state == "configured" || (usbPlugged && usbPlugged(hardware));
+    if (state == "configured") return true;
+    bool found = false;
+    for (const auto &path : connectorStates) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        const auto value = file.read(16).trimmed();
+        if (value == "1") return true;
+        if (value == "0") found = true;
+    }
+    return !found && usbPlugged && usbPlugged(hardware);
+}
+
+void DebugSettings::watchCable(QWidget *view)
+{
+    if (connectorStates.isEmpty()) return;
+    // Some connectors only send uevents. Recheck while a cable-dependent
+    // control is visible, including while the gadget is disabled.
+    auto timer = new QTimer(view);
+    connect(timer, &QTimer::timeout, this, &DebugSettings::refresh);
+    timer->start(1000);
 }
 
 bool DebugSettings::storageAvailable()
@@ -439,6 +469,7 @@ void DebugSettings::openMenu()
     view->adjustSize();
     view->position();
     button->setPixmap(selectedIcon);
+    watchCable(view);
     view->show();
 }
 
@@ -483,5 +514,6 @@ void DebugSettings::showStorageDialog()
         if (storageAvailable() && plugAllowed(manager))
             connectStorage(manager);
     });
+    watchCable(dialog);
     dialog->open();
 }

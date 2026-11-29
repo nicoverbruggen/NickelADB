@@ -4,6 +4,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QFile>
+#include <QStringList>
 
 class QDialog;
 class QLabel;
@@ -25,6 +26,7 @@ private:
     QByteArray controllerState();
     bool cableConnected(const QByteArray &state) const;
     bool storageAvailable();
+    void watchCable(QWidget *view);
     QLabel *button;
     QObject *hardware = nullptr;
     bool (*usbPlugged)(const QObject *) = nullptr;
@@ -40,4 +42,5 @@ private:
     QPixmap switchOn;
     QPixmap switchOff;
     QFile usbState;
+    QStringList connectorStates;
 };
