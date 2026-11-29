@@ -134,20 +134,22 @@ add_storage() {
     [ ! -e "$mass_storage" ] && [ ! -e "$link" ] &&
         grep -q "^$partition $onboard vfat " /proc/mounts || return 1
     sync
+    ticket=$(mktemp "$run/storage-export.XXXXXX") || return 1
     # A lazy unmount could leave Nickel or an ADB shell writing through an
     # open file. Only a complete unmount permits export.
-    umount "$onboard" || return 1
+    if ! umount "$onboard"; then
+        rm -f "$ticket"
+        return 1
+    fi
     if ! mounted && ! block_mounted && offline &&
         mkdir "$mass_storage" && echo 1 > "$lun/removable" &&
         ! mounted && ! block_mounted &&
         echo "$partition" > "$lun/file" &&
         [ "$(cat "$lun/file")" = "$partition" ] &&
         ln -s "$mass_storage" "$link" && online; then
-        if ticket=$(mktemp "$run/storage-export.XXXXXX"); then
-            # Exec a fresh shell so the parent shell's saved lock descriptor
-            # cannot survive in the background process.
-            /bin/sh "$base/storage-handoff.sh" watch-eject "$ticket" </dev/null >/dev/null 2>&1 9>&- &
-        fi
+        # Exec a fresh shell so the parent shell's saved lock descriptor
+        # cannot survive in the background process.
+        /bin/sh "$base/storage-handoff.sh" watch-eject "$ticket" </dev/null >/dev/null 2>&1 9>&- &
         return 0
     fi
 
