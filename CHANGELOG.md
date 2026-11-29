@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2
+
+- Report the reader's model to the ADB host, as Nickel names it. `adb devices -l` showed every reader as a Nexus 4.
+
 ## v0.1
 
 - Provide wired ADB shell and file transfers on compatible Kobo readers running firmware 4.x.
