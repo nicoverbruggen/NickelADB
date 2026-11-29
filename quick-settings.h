@@ -7,7 +7,6 @@
 
 class QDialog;
 class QLabel;
-class QMenu;
 class QWidget;
 
 class DebugSettings : public QObject {
@@ -31,12 +30,13 @@ private:
     bool (*usbPlugged)(const QObject *) = nullptr;
     QPointer<QLabel> storageButton;
     QPointer<QDialog> storageDialog;
-    // Nickel deletes its quick-settings view when it closes.
-    QPointer<QMenu> menu;
+    // The popup deletes itself on close.
+    QPointer<QWidget> menu;
     QPointer<QLabel> status;
     QPointer<QLabel> connection;
     QPointer<QLabel> control;
     QPixmap normalIcon;
+    QPixmap selectedIcon;
     QPixmap switchOn;
     QPixmap switchOff;
     QFile usbState;

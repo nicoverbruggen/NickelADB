@@ -2,7 +2,7 @@
 
 ## v0.2
 
-- On firmware 4.46.23852, tap the USB debugging icon beside the clock to check the connection, switch ADB on or off, or reopen Kobo’s storage prompt when a USB data cable is connected.
+- Add a USB debugging panel to compatible firmware 4.23.15505 and later 4.x toolbars. Check the connection, switch ADB on or off, and reopen the USB storage prompt on readers that expose its controls.
 - Report the reader's model to the ADB host, as Nickel names it. `adb devices -l` showed every reader as a Nexus 4.
 
 ## v0.1

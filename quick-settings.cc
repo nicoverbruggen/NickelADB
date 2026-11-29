@@ -9,8 +9,11 @@
 #include <QLabel>
 #include <QImageReader>
 #include <QGraphicsOpacityEffect>
-#include <QBitmap>
+#include <QMouseEvent>
+#include <QTouchEvent>
 #include <QMenu>
+#include <QDesktopWidget>
+#include <QBitmap>
 #include <QPainter>
 #include <QProcess>
 #include <QSocketNotifier>
@@ -29,17 +32,6 @@ template <typename F> F symbol(const char *name)
 {
     return reinterpret_cast<F>(dlsym(RTLD_DEFAULT, name));
 }
-using Constructor = void (*)(void *, QWidget *);
-const auto makeIcon = symbol<Constructor>("_ZN13StatusBarIconC1EP7QWidget");
-const auto reverseIcon = symbol<void (*)(QWidget *)>("_ZN10TouchLabel13reverseColorsEv");
-const auto restoreIcon = symbol<void (*)(QWidget *)>("_ZN10TouchLabel13defaultColorsEv");
-using SetPixmap = void (*)(QWidget *, const QPixmap &);
-const auto setSelected = symbol<SetPixmap>("_ZN10TouchLabel17setSelectedPixmapERK7QPixmap");
-const auto setDeselected = symbol<SetPixmap>("_ZN10TouchLabel19setDeselectedPixmapERK7QPixmap");
-const auto makeMenu = symbol<Constructor>("_ZN26WirelessQuickSettingsPopupC1EP7QWidget");
-const auto switchState = symbol<void (*)(QWidget *, bool)>("_ZN26WirelessQuickSettingsPopup16setWirelessStateEb");
-const auto positionMenu = symbol<QPoint (*)(QWidget *, QWidget *)>("_ZN15NickelTouchMenu13popupPositionEP7QWidget");
-
 const auto getHardware = symbol<QObject *(*)()>("_ZN15HardwareFactory14sharedInstanceEv");
 const auto plugManager = symbol<QObject *(*)()>("_ZN19PlugWorkflowManager14sharedInstanceEv");
 const auto plugAllowed = symbol<bool (*)(QObject *)>("_ZN19PlugWorkflowManager14usbPlugAllowedEv");
@@ -86,43 +78,99 @@ QPixmap adbIcon(int side, bool enabled, bool connected, bool selected)
     return glyph;
 }
 
-void attach(QWidget *light)
-{
-    QWidget *bar = light->parentWidget()->parentWidget();
-    auto layout = bar ? qobject_cast<QBoxLayout *>(bar->layout()) : nullptr;
-    auto clock = bar ? bar->findChild<QLabel *>("timeLabel", Qt::FindDirectChildrenOnly) : nullptr;
-    if (!layout || !clock || layout->indexOf(clock) < 0 || bar->findChild<QWidget *>("adbIcon"))
-        return;
-    // ARM Qt 5 object sizes used by this firmware's Ui_StatusBarView and
-    // WirelessQuickSettingsPopupController. install() checks the firmware.
-    auto button = static_cast<QLabel *>(::operator new(192));
-    makeIcon(button, bar);
-    button->setObjectName("adbIcon");
-    button->setFixedSize(light->size());
-    button->setContentsMargins(light->contentsMargins());
-    if (auto label = qobject_cast<QLabel *>(light)) {
-        button->setAlignment(label->alignment());
-        button->setMargin(label->margin());
+// Use the public Qt widget ABI. The firmware owns the size and layout of
+// its private widget subclasses, even when their constructor names match.
+class DebugPanel : public QMenu {
+public:
+    explicit DebugPanel(QWidget *anchor) : QMenu(anchor), anchor(anchor)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_DeleteOnClose);
     }
+
+    QSize sizeHint() const override { return layout() ? layout()->sizeHint() : QMenu::sizeHint(); }
+
+    int tip() const { return qMax(4, anchor->width() / 6); }
+
+    void position()
+    {
+        const QPoint below = anchor->mapToGlobal(QPoint(anchor->width() / 2, anchor->height()));
+        const QRect screen = QApplication::desktop()->availableGeometry(anchor);
+        move(qBound(screen.left(), below.x() - width() / 2, screen.right() - width() + 1),
+             below.y() + tip() / 2);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const int inset = qMax(1, tip() / 6);
+        const int x = mapFromGlobal(anchor->mapToGlobal(anchor->rect().center())).x();
+        const QRect r = rect().adjusted(tip() - inset, tip(), inset - tip(), -inset);
+        QPolygon outline;
+        outline << r.topLeft() << QPoint(x - tip(), r.top()) << QPoint(x, inset)
+                << QPoint(x + tip(), r.top()) << r.topRight() << r.bottomRight() << r.bottomLeft();
+        QPainter p(this);
+        p.setPen(QPen(Qt::black, inset * 2));
+        p.setBrush(Qt::white);
+        p.drawPolygon(outline);
+    }
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (!rect().contains(event->pos())) close();
+        else QMenu::mousePressEvent(event);
+    }
+private:
+    QWidget *anchor;
+};
+
+void attach(QLabel *peer)
+{
+    auto group = peer->parentWidget();
+    auto bar = group ? group->parentWidget() : nullptr;
+    if (!bar || !bar->parentWidget() || !bar->parentWidget()->inherits("StatusBarView")
+        || bar->findChild<QWidget *>("adbIcon") || peer->size().isEmpty()) return;
+    auto clock = bar->findChild<QLabel *>("timeLabel", Qt::FindDirectChildrenOnly);
+    auto layout = qobject_cast<QBoxLayout *>(bar->layout());
+    if (!clock || !layout) return;
+    const int index = layout->indexOf(clock);
+    if (index < 0) return;
+    auto button = new QLabel(bar);
+    button->setObjectName("adbIcon");
+    button->setFixedSize(peer->size());
+    button->setContentsMargins(peer->contentsMargins());
+    button->setAlignment(peer->alignment());
+    button->setMargin(peer->margin());
     button->setAccessibleName("USB debugging");
     // The clock normally takes up the spare width. Let its text size the
     // label and give that spare width to the space after the button.
-    const int index = layout->indexOf(clock);
     auto policy = clock->sizePolicy();
     policy.setHorizontalPolicy(QSizePolicy::Fixed);
     clock->setSizePolicy(policy);
     layout->setStretch(index, 0);
     layout->insertWidget(index + 1, button);
     layout->insertStretch(index + 2);
+    button->setFont(clock->font());
     new DebugSettings(button);
     button->show();
 }
 class ToolbarObserver : public QObject {
     bool eventFilter(QObject *obj, QEvent *event) override
     {
-        if (event->type() == QEvent::Show && obj->objectName() == "lightIcon"
-            && obj->inherits("StatusBarLightIcon"))
-            attach(static_cast<QWidget *>(obj));
+        if (event->type() == QEvent::TouchBegin) {
+            if (auto panel = dynamic_cast<DebugPanel *>(QApplication::activePopupWidget())) {
+                const auto points = static_cast<QTouchEvent *>(event)->touchPoints();
+                if (!points.isEmpty() && !panel->geometry().contains(points.first().screenPos().toPoint())) {
+                    panel->close();
+                    return true;
+                }
+            }
+        }
+        if (event->type() != QEvent::Show) return false;
+        if (obj->objectName() == "wifiIcon") {
+            if (auto peer = qobject_cast<QLabel *>(obj)) attach(peer);
+        } else if (qobject_cast<QDialog *>(obj)) {
+            if (auto panel = dynamic_cast<DebugPanel *>(QApplication::activePopupWidget())) panel->close();
+        }
         return false;
     }
 };
@@ -131,10 +179,14 @@ class ToolbarObserver : public QObject {
 void DebugSettings::install(bool (*prepare)(), QString (*model)())
 {
     QFile version("/mnt/onboard/.kobo/version");
-    if (!makeIcon || !reverseIcon || !restoreIcon || !setSelected || !setDeselected ||
-        !makeMenu || !switchState || !positionMenu || !version.open(QIODevice::ReadOnly)
-        || version.readLine().split(',').value(2) != "4.46.23852")
-        return;
+    if (!version.open(QIODevice::ReadOnly)) return;
+    const auto parts = version.readLine().split(',').value(2).split('.');
+    bool validMinor = false;
+    const int minor = parts.value(1).toInt(&validMinor);
+    bool validBuild = false;
+    const int build = parts.value(2).toInt(&validBuild);
+    if (parts.value(0) != "4" || !validMinor || !validBuild ||
+        minor < 23 || (minor == 23 && build < 15505)) return;
     preparePayload = prepare;
     modelName = model;
     command = new QProcess(qApp);
@@ -142,14 +194,15 @@ void DebugSettings::install(bool (*prepare)(), QString (*model)())
     observer->setParent(qApp);
     qApp->installEventFilter(observer);
     for (auto widget : QApplication::allWidgets())
-        if (widget->inherits("StatusBarLightIcon") && widget->isVisible())
-            attach(widget);
+        if (widget->isVisible() && widget->objectName() == "wifiIcon") {
+            if (auto peer = qobject_cast<QLabel *>(widget)) attach(peer);
+        }
 }
 
 DebugSettings::DebugSettings(QLabel *icon)
     : QObject(icon), button(icon), menu(nullptr), status(nullptr), connection(nullptr), control(nullptr)
 {
-    connect(button, SIGNAL(tapped(bool)), this, SLOT(openMenu()));
+    button->setAttribute(Qt::WA_AcceptTouchEvents);
     // Nickel can move the icon group while a menu is open, for example
     // when the Bluetooth status changes.
     for (QWidget *anchor = button; anchor; anchor = anchor->parentWidget())
@@ -193,6 +246,28 @@ DebugSettings::DebugSettings(QLabel *icon)
 
 bool DebugSettings::eventFilter(QObject *object, QEvent *event)
 {
+    if (object == button || object == control || object == storageButton) {
+        // Some firmware delivers touch directly, some synthesizes mouse events.
+        if (event->type() == QEvent::TouchBegin || event->type() == QEvent::MouseButtonPress)
+            return true;
+        auto widget = static_cast<QWidget *>(object);
+        bool tapped = false;
+        if (event->type() == QEvent::TouchEnd) {
+            const auto points = static_cast<QTouchEvent *>(event)->touchPoints();
+            tapped = points.size() == 1 && widget->rect().contains(points.first().pos().toPoint());
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            auto mouse = static_cast<QMouseEvent *>(event);
+            tapped = mouse->button() == Qt::LeftButton && widget->rect().contains(mouse->pos());
+        }
+        if (tapped && widget->isEnabled()) {
+            if (object == button) openMenu();
+            else if (object == control) toggle();
+            else dismissForStorage();
+            return true;
+        }
+    }
+    if (object == menu && event->type() == QEvent::Hide)
+        button->setPixmap(normalIcon);
     if (object == storageButton && event->type() == QEvent::EnabledChange) {
         if (auto icon = storageButton->findChild<QLabel *>("usbStorageIcon"))
             icon->graphicsEffect()->setEnabled(!storageButton->isEnabled());
@@ -206,7 +281,7 @@ bool DebugSettings::eventFilter(QObject *object, QEvent *event)
         }
     }
     if ((event->type() == QEvent::Move || event->type() == QEvent::Resize) && menu && menu->isVisible())
-        menu->move(positionMenu(menu, button));
+        static_cast<DebugPanel *>(menu.data())->position();
     return false;
 }
 
@@ -241,16 +316,16 @@ void DebugSettings::refresh()
         // Nickel bottom-aligns square icon assets within the taller tap area.
         const int side = button->width();
         normalIcon = adbIcon(side, wanted, appearance == 2, false);
-        const QPixmap selected = adbIcon(side, wanted, appearance == 2, true);
-        setSelected(button, selected);
-        setDeselected(button, normalIcon);
-        button->setPixmap(menu && menu->isVisible() ? selected : normalIcon);
+        selectedIcon = adbIcon(side, wanted, appearance == 2, true);
+        button->setPixmap(menu && menu->isVisible() ? selectedIcon : normalIcon);
         button->setProperty("adbAppearance", appearance);
     }
     if (!menu || !control || !status || !connection) return;
     bool pending = command->state() != QProcess::NotRunning;
+    if (switchOn.isNull() || switchOff.isNull())
+        control->setText(wanted ? "On" : "Off");
     const QPixmap &pixmap = wanted ? switchOn : switchOff;
-    if (!control->pixmap() || control->pixmap()->cacheKey() != pixmap.cacheKey())
+    if (!pixmap.isNull() && (!control->pixmap() || control->pixmap()->cacheKey() != pixmap.cacheKey()))
         control->setPixmap(pixmap);
     status->setText(wanted ? "USB DEBUGGING: ON" : "USB DEBUGGING: OFF");
     QString detail;
@@ -275,103 +350,96 @@ void DebugSettings::refresh()
         detail = "No USB data connection.";
     connection->setText(detail);
     control->setEnabled(onboard && !pending);
-    if (storageButton) storageButton->parentWidget()->setEnabled(onboard && !pending && cable);
+    if (storageButton) storageButton->setEnabled(onboard && !pending && cable);
 }
 
 void DebugSettings::openMenu()
 {
-    if (!menu) {
-        auto view = static_cast<QMenu *>(::operator new(204));
-        makeMenu(view, button);
-        menu = view;
-        // Use a separate view with no Wi-Fi controller attached. Its native
-        // header, gesture handling and switch artwork belong to the view.
-        status = menu->findChild<QLabel *>("wifiStatus");
-        control = menu->findChild<QLabel *>("wifiSwitch");
-        auto frame = menu->findChild<QWidget *>("frame");
-        auto footer = frame ? frame->findChild<QWidget *>("footer", Qt::FindDirectChildrenOnly) : nullptr;
-        auto networks = menu->findChild<QWidget *>("networksContainer");
-        auto networkList = menu->findChild<QWidget *>("networkList");
-        connection = menu->findChild<QLabel *>("stateLabel");
-        if (!status || !control || !footer || !networks || !networks->layout() || !connection || !networkList) {
-            delete menu;
-            menu = nullptr;
-            return;
-        }
-        // Capture the native switch artwork once. Updating the wireless
-        // state on later taps would also bring back the network list.
-        switchState(menu, true);
-        if (control->pixmap()) switchOn = *control->pixmap();
-        switchState(menu, false);
-        if (control->pixmap()) switchOff = *control->pixmap();
-        storageButton = footer->findChild<QLabel *>("wifiSettings");
-        if (storageButton && makeDialog && setTitle && setBody && setArtwork && setAccept && setReject
-            && plugManager && plugAllowed && connectStorage) {
-            storageButton->setText("Connect to computer…");
-            storageButton->setAccessibleName(storageButton->text());
-            connect(menu, SIGNAL(wifiSettingsTapped()), this, SLOT(dismissForStorage()));
-            auto icon = new QLabel(storageButton);
-            icon->setObjectName("usbStorageIcon");
-            const int side = storageButton->fontMetrics().tightBoundingRect("H").height();
-            QImageReader usbIcon(QStringLiteral(":/nickeladb/usb-icon.svg"));
-            usbIcon.setScaledSize(QSize(side, side));
-            const QImage image = usbIcon.read();
-            // Trim the SVG viewBox padding so its ink starts at the switch column.
-            const QRect ink = QRegion(QBitmap::fromImage(image.createAlphaMask())).boundingRect();
-            icon->setPixmap(QPixmap::fromImage(image.copy(ink)));
-            icon->setFixedSize(icon->pixmap()->size());
-            icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-            auto dim = new QGraphicsOpacityEffect(icon);
-            dim->setOpacity(0.4);
-            dim->setEnabled(false);
-            icon->setGraphicsEffect(dim);
-            storageButton->installEventFilter(this);
-            if (auto rows = qobject_cast<QBoxLayout *>(footer->layout())) {
-                auto divider = new QWidget(footer);
-                divider->setFixedHeight(1);
-                divider->setStyleSheet("background-color: #666;");
-                rows->insertWidget(0, divider);
-            }
-            footer->show();
-            storageButton->show();
-        } else {
-            footer->hide();
-        }
-        networkList->hide();
-        networks->layout()->addWidget(connection);
-        connection->setObjectName("adbConnection");
-        connection->setWordWrap(true);
-        connection->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
-        connection->setMinimumHeight(button->height());
-        connection->show();
-        networks->show();
-        control->setAccessibleName("USB debugging");
-        connect(view, &QMenu::aboutToShow, this, [this] { reverseIcon(button); });
-        connect(view, &QMenu::aboutToHide, this, [this] {
-            restoreIcon(button);
-            button->setPixmap(normalIcon);
-        });
-        connect(menu, SIGNAL(toggleWifi()), this, SLOT(toggle()));
+    if (menu) return;
+    auto view = new DebugPanel(button);
+    menu = view;
+    view->installEventFilter(this);
+    const int row = button->height();
+    const int margin = button->width() * 2 / 3;
+    const int border = qMax(1, view->tip() / 3);
+    auto rows = new QVBoxLayout(view);
+    rows->setContentsMargins(view->tip(), view->tip() + border, view->tip(), border);
+    rows->setSpacing(0);
+    auto divider = [view, rows] {
+        auto line = new QWidget(view);
+        line->setFixedHeight(1);
+        line->setStyleSheet("background: #666");
+        rows->addWidget(line);
+    };
+    auto tapTarget = [this](QLabel *label) {
+        label->setAttribute(Qt::WA_AcceptTouchEvents);
+        label->installEventFilter(this);
+    };
+
+    auto header = new QHBoxLayout;
+    header->setContentsMargins(margin, 0, margin, 0);
+    header->setSpacing(button->width() / 6);
+    rows->addLayout(header);
+    control = new QLabel(view);
+    control->setObjectName("adbSwitch");
+    control->setAccessibleName("USB debugging");
+    control->setAlignment(Qt::AlignCenter);
+    control->setMinimumHeight(row);
+    switchOn = QPixmap(":/images/widgets/switch_on.png");
+    switchOff = QPixmap(":/images/widgets/switch_off.png");
+    control->setPixmap(switchOff);
+    tapTarget(control);
+    header->addWidget(control);
+    status = new QLabel(view);
+    status->setFont(button->font());
+    header->addWidget(status, 1);
+    divider();
+    connection = new QLabel(view);
+    connection->setObjectName("adbConnection");
+    QFont body = connection->font();
+    body.setPixelSize(qMax(1, row * 3 / 10));
+    connection->setFont(body);
+    auto details = new QHBoxLayout;
+    details->setContentsMargins(margin, 0, margin, 0);
+    connection->setMinimumHeight(row);
+    connection->setWordWrap(true);
+    details->addWidget(connection);
+    rows->addLayout(details);
+
+    if (makeDialog && setTitle && setBody && setArtwork && setAccept && setReject &&
+        plugManager && plugAllowed && connectStorage) {
+        divider();
+        storageButton = new QLabel("Connect to computer…", view);
+        storageButton->setObjectName("adbStorage");
+        storageButton->setAccessibleName(storageButton->text());
+        storageButton->setMinimumHeight(row);
+        QFont font = connection->font();
+        font.setItalic(true);
+        storageButton->setFont(font);
+        auto icon = new QLabel(storageButton);
+        icon->setObjectName("usbStorageIcon");
+        const int side = storageButton->fontMetrics().tightBoundingRect("H").height();
+        QImageReader usbIcon(QStringLiteral(":/nickeladb/usb-icon.svg"));
+        usbIcon.setScaledSize(QSize(side, side));
+        const QImage image = usbIcon.read();
+        const QRect ink = QRegion(QBitmap::fromImage(image.createAlphaMask())).boundingRect();
+        icon->setPixmap(QPixmap::fromImage(image.copy(ink)));
+        icon->setFixedSize(icon->pixmap()->size());
+        icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto dim = new QGraphicsOpacityEffect(icon);
+        dim->setOpacity(0.4);
+        dim->setEnabled(false);
+        icon->setGraphicsEffect(dim);
+        tapTarget(storageButton);
+        rows->addWidget(storageButton);
     }
     refresh();
-    menu->ensurePolished();
-    // The Wi-Fi popup sizes itself for its own network list. Give each
-    // visible row its native height when the list is replaced by a label.
-    auto frame = menu->findChild<QWidget *>("frame");
-    auto header = frame->findChild<QWidget *>("header");
-    auto footer = frame->findChild<QWidget *>("footer");
-    if (header && footer) {
-        const int rowHeight = qMax(button->height(), header->sizeHint().height());
-        const int detailHeight = qMax(rowHeight, connection->heightForWidth(connection->width()));
-        connection->parentWidget()->setFixedHeight(detailHeight);
-        if (!footer->isHidden()) footer->setFixedHeight(rowHeight);
-        const int frameHeight = rowHeight + detailHeight + (footer->isHidden() ? 0 : rowHeight);
-        frame->setFixedHeight(frameHeight);
-        menu->setFixedHeight(frameHeight + menu->layout()->contentsMargins().top()
-                             + menu->layout()->contentsMargins().bottom());
-    }
-    menu->adjustSize();
-    menu->popup(positionMenu(menu, button));
+    const int screenWidth = QApplication::desktop()->availableGeometry(button).width();
+    view->setFixedWidth(qMin(screenWidth, row * 15 / 2));
+    view->adjustSize();
+    view->position();
+    button->setPixmap(selectedIcon);
+    view->show();
 }
 
 void DebugSettings::toggle()
