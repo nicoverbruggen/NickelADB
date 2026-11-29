@@ -1,4 +1,5 @@
 #include "NickelHook.h"
+#include "quick-settings.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -90,6 +91,8 @@ static QString modelName()
 
 static int initialize()
 {
+    if (QCoreApplication::instance())
+        QTimer::singleShot(0, QCoreApplication::instance(), [] { DebugSettings::install(installPayload, modelName); });
     if (access(MARKERS "enabled", F_OK) == 0 && QCoreApplication::instance()) {
         QTimer::singleShot(0, QCoreApplication::instance(), [] {
             if (installPayload()

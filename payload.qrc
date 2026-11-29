@@ -1,5 +1,7 @@
 <RCC>
   <qresource prefix="/nickeladb">
+    <file>adb-icon.png</file>
+    <file>usb-icon.svg</file>
     <file alias="adbd" compress="9" threshold="0">payload/adbd</file>
     <file alias="LICENSE-adbd">payload/LICENSE-adbd</file>
     <file alias="wired-adb.sh">payload/wired-adb.sh</file>

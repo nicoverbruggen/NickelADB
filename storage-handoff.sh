@@ -61,7 +61,7 @@ prepare_composite() {
         supported=yes
     fi
     rmdir "$mass_storage" && [ "$supported" = yes ] || return 1
-    printf '%s %s %s\n' "$controller" "$partition" "$device_number" > "$run/composite"
+    printf '%s %s %s\n' "$controller" "$partition" "$device_number" > "$run/composite-pending"
 }
 
 load_composite() {
@@ -180,9 +180,11 @@ case "${1:-}" in
         exit ;;
 esac
 
-if [ -f "$run/composite" ]; then
+if [ -f "$run/composite-pending" ] || [ -f "$run/composite" ]; then
     exec 9>"$run/usb.lock"
     flock -x 9
+    # The session publishes the layout only after it owns the USB controller.
+    [ -f "$run/composite" ] || exit 1
     load_composite
     if [ -f "$run/composite-stopping" ]; then
         [ "${ACTION:-}" = remove ] && detach_storage && restore_onboard

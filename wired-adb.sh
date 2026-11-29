@@ -27,6 +27,38 @@ stop_session() {
 }
 
 case "${1:-}" in
+enable)
+    [ -f /mnt/onboard/.kobo/version ] && [ -f "$markers/uninstall" ] || exit 1
+    [ ! -d "$run" ] || { [ -f "$run/ready" ] && [ -f "$markers/enabled" ]; exit; }
+    /usr/bin/setsid /bin/sh "$base/wired-adb.sh" session "${2-}" enable </dev/null >/dev/null 2>&1 &
+    starter=$!
+    while kill -0 "$starter" 2>/dev/null; do
+        [ ! -f "$run/ready" ] || exit 0
+        sleep 1
+    done
+    [ -f "$run/ready" ] && [ -f "$markers/enabled" ]
+    exit ;;
+disable)
+    [ -f /mnt/onboard/.kobo/version ] || exit 1
+    if mkdir "$run" 2>/dev/null; then
+        trap 'rmdir "$run"' EXIT
+        rm -f "$markers/enabled"
+        exit
+    fi
+    # Only a ready session has finished choosing its storage handoff.
+    [ -f "$run/ready" ] || exit 1
+    if [ -f "$run/composite" ]; then
+        exec 9>"$run/usb.lock"
+        flock -x 9
+        [ -f /mnt/onboard/.kobo/version ] && [ ! -e "$g/configs/c.1/mass_storage.0" ] || exit 1
+    fi
+    rm -f "$markers/enabled"
+    if [ -f "$run/composite" ]; then
+        touch "$run/composite-stopping"
+        exec 9>&-
+    fi
+    stop_session
+    exit ;;
 start) [ -f "$markers/enabled" ] || exit 0; exec /usr/bin/setsid /bin/sh "$base/wired-adb.sh" session "${2-}" ;;
 stop) stop_session; exit ;;
 uninstall)
@@ -49,6 +81,7 @@ session) ;;
 esac
 # Nickel's name for this model, such as "Kobo Clara BW". The ADB banner uses ";" and "=".
 model=${2-}
+request=${3-}
 case "$model" in
     ''|*[';=']*) model=Kobo ;;
 esac
@@ -65,6 +98,8 @@ child=
 cleanup() {
     trap - EXIT HUP INT TERM
     set +e
+    exec 9>&-
+    rm -f "$run/ready"
     if [ -f "$run/composite" ]; then
         # Keep the helper in place until a pending export is safely detached.
         if ! /bin/sh "$base/storage-handoff.sh" cleanup-composite; then
@@ -94,7 +129,7 @@ cleanup() {
         # Another USB gadget may have appeared after this session started.
         if [ "$#" -eq 1 ] && [ ! -e "$1" ]; then umount /sys/kernel/config; fi
     fi
-    rm -f "$run/pid" "$run/composite" "$run/composite-stopping" "$run/usb.lock"
+    rm -f "$run/pid" "$run/composite" "$run/composite-pending" "$run/composite-stopping" "$run/usb.lock"
     rmdir "$run"
 }
 trap cleanup EXIT
@@ -161,9 +196,20 @@ until [ -e "$ep/ep1" ] && [ -e "$ep/ep2" ]; do
     sleep 1
     i=$((i+1))
 done
+[ -f "$markers/uninstall" ] || exit 1
+[ "$request" = enable ] || [ -f "$markers/enabled" ] || exit 1
+/bin/sh "$base/storage-handoff.sh" prepare-composite "$udc" || :
+if [ -f "$run/composite-pending" ]; then
+    exec 9>"$run/usb.lock"
+    flock -x 9
+fi
 mount -o bind "$base/storage-handoff.sh" "$stock"
 [ "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
-[ -f "$markers/enabled" ] && [ -f "$markers/uninstall" ] || exit 1
-/bin/sh "$base/storage-handoff.sh" prepare-composite "$udc" || :
 echo "$udc" > "$g/UDC"
+[ "$request" != enable ] || touch "$markers/enabled"
+if [ -f "$run/composite-pending" ]; then
+    mv "$run/composite-pending" "$run/composite"
+fi
+touch "$run/ready"
+exec 9>&-
 wait "$child"

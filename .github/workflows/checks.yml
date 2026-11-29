@@ -20,6 +20,8 @@ jobs:
           submodules: true
       - name: Check storage handoff on ticket failure
         run: sh tests/check-storage-ticket.sh
+      - name: Check USB debugging switch failures
+        run: sh tests/check-debug-switch.sh
       - name: Build firmware 4 package
         run: sh build.sh
       - name: Install ARM emulator

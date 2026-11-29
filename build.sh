@@ -32,7 +32,7 @@ plugins=$stage/usr/local/Kobo/imageformats
 mkdir -p "$app" "$plugins" "$stage/mnt/onboard/.adds/nickel-adb" "$stage/plugin"
 touch "$stage/mnt/onboard/.adds/nickel-adb/uninstall"
 cd "$stage/plugin"
-cp /src/plugin.cc /src/Makefile /src/payload.qrc .
+cp /src/plugin.cc /src/quick-settings.cc /src/quick-settings.h /src/Makefile /src/payload.qrc /src/adb-icon.png /src/usb-icon.svg .
 mkdir NickelHook
 cp /src/NickelHook/*.c /src/NickelHook/*.h /src/NickelHook/NickelHook.mk NickelHook/
 sh /src/build-adbd.sh "$app/adbd"
@@ -40,7 +40,7 @@ cp /usr/share/common-licenses/Apache-2.0 "$app/LICENSE-adbd"
 arm-linux-gnueabihf-strip "$app/adbd"
 cp /src/wired-adb.sh /src/storage-handoff.sh "$app/"
 export PKG_CONFIG_LIBDIR=/tc/qt5/sysroot/usr/lib/pkgconfig
-make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc RCC="/tc/qt5/sysroot/usr/bin/rcc -name nickeladb_payload" VERSION=1 all
+make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc RCC="/tc/qt5/sysroot/usr/bin/rcc -name nickeladb_payload" VERSION=v0.2 all
 arm-linux-gnueabihf-strip -o "$plugins/libnickeladb.so" libnickeladb.so
 cp "$app/adbd" /out/adbd
 cd "$stage"
