@@ -26,10 +26,14 @@ If `adb version` already works, use that copy. Android Studio is optional.
 
 Run these commands on your computer with one USB debugging device attached. `-d` selects the physical USB device. In an interactive shell, type `exit` to return to your computer.
 
+`adb devices -l` lists the reader model, for example `model:Kobo_Clara_BW`.
+
 ```sh
 adb -d shell id
 adb -d shell
 ```
+
+NickelADB supports shell commands and file transfer. Kobo firmware has no Android package manager, so `adb install` cannot install APKs.
 
 To try file transfer, start with a local file called `example.txt`. `/mnt/onboard` is the storage you normally see over USB. This example uses `/tmp` for a temporary copy.
 

@@ -1,6 +1,39 @@
 --- a/adbd/adb.c
 +++ b/adbd/adb.c
-@@ -532,35 +532,8 @@
+@@ -288,6 +288,9 @@
+     p->msg.arg1 = remote;
+     send_packet(p, t);
+ }
++
++/* Kobo has no Android properties. main() sets the values from its arguments. */
++static const char *cnxn_values[3];
+ 
+ static size_t fill_connect_data(char *buf, size_t bufsize)
+ {
+@@ -300,11 +303,6 @@
+         "ro.product.device",
+     };
+     static const int num_cnxn_props = ARRAY_SIZE(cnxn_props);
+-    static const char *values[] = {
+-        "occam",
+-        "Nexus 4",
+-        "mako",
+-    };
+     int i;
+     size_t remaining = bufsize;
+     size_t len;
+@@ -313,9 +311,7 @@
+     remaining -= len;
+     buf += len;
+     for (i = 0; i < num_cnxn_props; i++) {
+-        char value[PROPERTY_VALUE_MAX];
+-        //property_get(cnxn_props[i], value, "");
+-        len = snprintf(buf, remaining, "%s=%s;", cnxn_props[i], values[i]);
++        len = snprintf(buf, remaining, "%s=%s;", cnxn_props[i], cnxn_values[i]);
+         remaining -= len;
+         buf += len;
+     }
+@@ -532,35 +528,8 @@
  
          parse_banner((char*) p->data, t);
  
@@ -38,7 +71,7 @@
          break;
  
      case A_OPEN: /* OPEN(local-id, 0, "destination") */
-@@ -1199,6 +1172,8 @@
+@@ -1199,6 +1168,8 @@
  }
  #endif /* !ADB_HOST */
  
@@ -47,7 +80,7 @@
  int adb_main(int is_daemon, int server_port)
  {
  #if !ADB_HOST
-@@ -1355,6 +1330,8 @@
+@@ -1355,6 +1326,8 @@
      return 0;
  }
  
@@ -56,7 +89,7 @@
  #if ADB_HOST
  void connect_device(char* host, char* buffer, int buffer_size)
  {
-@@ -1705,24 +1682,15 @@
+@@ -1705,24 +1678,23 @@
  int recovery_mode = 0;
  #endif
  
@@ -81,8 +114,16 @@
 -    return adb_main(0, DEFAULT_ADB_PORT);
 -#endif
 -}
-+int main(void)
++int main(int argc, char **argv)
 +{
++    size_t i;
++
++    if (argc != ARRAY_SIZE(cnxn_values) + 1) {
++        fprintf(stderr, "usage: %s NAME MODEL DEVICE\n", argv[0]);
++        return 2;
++    }
++    for (i = 0; i < ARRAY_SIZE(cnxn_values); i++)
++        cnxn_values[i] = argv[i + 1];
 +    if (access(USB_FFS_ADB_EP0, F_OK) != 0) {
 +        perror(USB_FFS_ADB_EP0);
 +        return 1;

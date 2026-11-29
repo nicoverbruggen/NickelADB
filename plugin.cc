@@ -14,6 +14,11 @@
 #define PAYLOAD "/usr/local/Kobo/wired-adb"
 #define SCRIPT PAYLOAD "/wired-adb.sh"
 
+typedef void Device;
+static Device *(*Device_getCurrentDevice)();
+// Nickel's model name for the device ID in .kobo/version, such as "Kobo Clara BW".
+static QString (*Device_getDeviceClassString)(const Device *);
+
 static bool installFile(const char *name, bool executable)
 {
     const QString path = QStringLiteral(PAYLOAD "/") + QString::fromLatin1(name);
@@ -74,11 +79,21 @@ static bool installPayload()
     return true;
 }
 
+static QString modelName()
+{
+    if (Device_getCurrentDevice && Device_getDeviceClassString) {
+        if (const Device *device = Device_getCurrentDevice())
+            return Device_getDeviceClassString(device);
+    }
+    return QString();
+}
+
 static int initialize()
 {
     if (access(MARKERS "enabled", F_OK) == 0 && QCoreApplication::instance()) {
         QTimer::singleShot(0, QCoreApplication::instance(), [] {
-            if (installPayload() && !QProcess::startDetached("/bin/sh", {SCRIPT, "start"}, "/"))
+            if (installPayload()
+                && !QProcess::startDetached("/bin/sh", {SCRIPT, "start", modelName()}, "/"))
                 nh_log("Cannot start NickelADB helper");
         });
     }
@@ -99,4 +114,19 @@ static nh_info info = {
     .uninstall_xflag = MARKERS "uninstall",
     .failsafe_delay = 5,
 };
-NickelHook(.init = initialize, .info = &info, .uninstall = removePayload)
+static nh_dlsym dlsyms[] = {
+    {
+        .name = "_ZN6Device16getCurrentDeviceEv",
+        .out = nh_symoutptr(Device_getCurrentDevice),
+        .desc = "model name for ADB",
+        .optional = true,
+    },
+    {
+        .name = "_ZNK6Device20getDeviceClassStringEv",
+        .out = nh_symoutptr(Device_getDeviceClassString),
+        .desc = "model name for ADB",
+        .optional = true,
+    },
+    {},
+};
+NickelHook(.init = initialize, .info = &info, .dlsym = dlsyms, .uninstall = removePayload)

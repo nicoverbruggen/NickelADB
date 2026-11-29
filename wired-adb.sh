@@ -12,7 +12,11 @@ stop_session() {
     [ -s "$run/pid" ] || return 1
     read -r pid < "$run/pid"
     case "$pid" in ''|*[!0-9]*) return 1;; esac
-    [ "$(tr '\000' ' ' < "/proc/$pid/cmdline")" = "/bin/sh $base/wired-adb.sh session " ] || return 1
+    # The plugin passes Nickel's model name after "session".
+    case "$(tr '\000' ' ' < "/proc/$pid/cmdline")" in
+        "/bin/sh $base/wired-adb.sh session "*) ;;
+        *) return 1 ;;
+    esac
     kill -TERM "$pid" || return 1
     i=0
     while [ -d "$run" ]; do
@@ -23,7 +27,7 @@ stop_session() {
 }
 
 case "${1:-}" in
-start) [ -f "$markers/enabled" ] || exit 0; exec /usr/bin/setsid /bin/sh "$base/wired-adb.sh" session ;;
+start) [ -f "$markers/enabled" ] || exit 0; exec /usr/bin/setsid /bin/sh "$base/wired-adb.sh" session "${2-}" ;;
 stop) stop_session; exit ;;
 uninstall)
     stop_session
@@ -42,6 +46,11 @@ uninstall)
     exit ;;
 session) ;;
 *) exit 2 ;;
+esac
+# Nickel's name for this model, such as "Kobo Clara BW". The ADB banner uses ";" and "=".
+model=${2-}
+case "$model" in
+    ''|*[';=']*) model=Kobo ;;
 esac
 
 mkdir "$run"
@@ -139,7 +148,12 @@ if ! grep -q ' /dev/pts devpts ' /proc/mounts; then
     mount -t devpts -o mode=620 devpts /dev/pts
     pts_mounted=yes
 fi
-"$base/adbd" &
+device=${PRODUCT:-kobo}
+case "$device" in
+    *[!a-zA-Z0-9_-]*) device=kobo ;;
+esac
+[ "${#device}" -le 64 ] || device=kobo
+"$base/adbd" kobo "$model" "$device" &
 child=$!
 i=0
 until [ -e "$ep/ep1" ] && [ -e "$ep/ep2" ]; do
