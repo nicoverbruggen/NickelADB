@@ -9,7 +9,11 @@ g=/sys/kernel/config/usb_gadget/kobo_wired_adb
 run=/tmp/kobo-wired-adb
 onboard=/mnt/onboard
 mass_storage=$g/functions/mass_storage.0
-link=$g/configs/c.1/mass_storage.0
+if [ -f "$run/borrowed" ]; then
+    g=${g%/*}/g1
+    mass_storage=$g/functions/mass_storage.wiredadb
+fi
+link=$g/configs/c.1/${mass_storage##*/}
 lun=$mass_storage/lun.0
 
 mounted() {
@@ -204,7 +208,10 @@ if [ -f "$run/composite-pending" ] || [ -f "$run/composite" ]; then
     esac
 fi
 
+# The stock helper can be covered before an idle gadget is reconfigured.
+[ -f "$run/ready" ] || exit 1
+
 # Other devices still use the firmware's unmodified storage helper.
 /bin/sh "$base/wired-adb.sh" stop
-[ ! -d "$g" ] && [ ! "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
+[ ! -d "$run" ] && [ ! "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
 exec /bin/sh "$stock" "$@"

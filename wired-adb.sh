@@ -50,7 +50,9 @@ disable)
     if [ -f "$run/composite" ]; then
         exec 9>"$run/usb.lock"
         flock -x 9
-        [ -f /mnt/onboard/.kobo/version ] && [ ! -e "$g/configs/c.1/mass_storage.0" ] || exit 1
+        link=$g/configs/c.1/mass_storage.0
+        if [ -f "$run/borrowed" ]; then link=${g%/*}/g1/configs/c.1/mass_storage.wiredadb; fi
+        [ -f /mnt/onboard/.kobo/version ] && [ ! -e "$link" ] || exit 1
     fi
     rm -f "$markers/enabled"
     if [ -f "$run/composite" ]; then
@@ -89,6 +91,8 @@ esac
 mkdir "$run"
 exec </dev/null >/tmp/kobo-wired-adb.log 2>&1
 owned=no
+borrowed=no
+helper_mounted=no
 configfs_mounted=no
 mounted=no
 endpoint_dir=no
@@ -106,7 +110,7 @@ cleanup() {
             echo "Unable to release composite storage"
             return
         fi
-    elif [ "$owned" = yes ] && [ -n "$(cat "$g/UDC")" ]; then
+    elif { [ "$owned" = yes ] || [ "$borrowed" = yes ]; } && [ -n "$(cat "$g/UDC")" ]; then
         echo '' > "$g/UDC"
     fi
     if [ -n "$child" ]; then kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi
@@ -114,14 +118,23 @@ cleanup() {
     if [ "$pts_dir" = yes ]; then rmdir /dev/pts; fi
     if [ "$mounted" = yes ]; then umount "$ep"; fi
     if [ "$endpoint_dir" = yes ]; then rmdir "$ep"; fi
-    if [ "$owned" = yes ]; then
+    if [ "$owned" = yes ] || [ "$borrowed" = yes ]; then
         rm -f "$g/configs/c.1/ffs.wiredadb"
-        for d in functions/ffs.wiredadb configs/c.1 strings/0x409; do
+        [ ! -d "$g/functions/ffs.wiredadb" ] || rmdir "$g/functions/ffs.wiredadb"
+    fi
+    if [ "$owned" = yes ]; then
+        for d in configs/c.1 strings/0x409; do
             [ ! -d "$g/$d" ] || rmdir "$g/$d"
         done
         rmdir "$g"
+    elif [ "$borrowed" = yes ]; then
+        [ -z "$(cat "$g/UDC")" ] && [ ! -e "$g/functions/ffs.wiredadb" ] || return 1
+        cat "$run/stock-product-id" > "$g/idProduct" &&
+            cat "$run/stock-product" > "$g/strings/0x409/product" &&
+            { [ -L "$storage_link" ] || ln -s "$storage_function" "$storage_link"; } || return 1
+        rm -f "$run/borrowed"
     fi
-    if [ ! -d "$g" ] && [ "$stock" -ef "$base/storage-handoff.sh" ]; then
+    if [ "$helper_mounted" = yes ] && { [ "$owned" = no ] || [ ! -d "$g" ]; }; then
         umount -l "$stock"
     fi
     if [ "$configfs_mounted" = yes ]; then
@@ -129,7 +142,7 @@ cleanup() {
         # Another USB gadget may have appeared after this session started.
         if [ "$#" -eq 1 ] && [ ! -e "$1" ]; then umount /sys/kernel/config; fi
     fi
-    rm -f "$run/pid" "$run/composite" "$run/composite-pending" "$run/composite-stopping" "$run/usb.lock"
+    rm -f "$run/stock-product-id" "$run/stock-product" "$run/pid" "$run/composite" "$run/composite-pending" "$run/composite-stopping" "$run/usb.lock"
     rmdir "$run"
 }
 trap cleanup EXIT
@@ -158,18 +171,48 @@ fi
 for other in "${g%/*}"/*/UDC; do
     [ ! -f "$other" ] || [ -z "$(cat "$other")" ] || { echo "USB already in use"; exit 1; }
 done
-mkdir "$g"
-owned=yes
-echo 0x2237 > "$g/idVendor"
+# Some kernels register a single android0 even for an unbound gadget.
+# Reuse Kobo's idle, storage-only configuration after a stock export.
+stock_gadget=${g%/*}/g1
+if [ -d "$stock_gadget" ]; then
+    mount -o bind "$base/storage-handoff.sh" "$stock"
+    helper_mounted=yes
+    g=$stock_gadget
+    storage_function=$g/functions/mass_storage.0
+    storage_link=$g/configs/c.1/mass_storage.0
+    set -- "$g"/configs/*
+    [ "$#" = 1 ] && [ "$1" = "$g/configs/c.1" ] || exit 1
+    set -- "$g"/functions/*
+    [ "$#" = 1 ] && [ "$1" = "$storage_function" ] || exit 1
+    for entry in "$g/configs/c.1"/*; do
+        [ ! -L "$entry" ] || [ "$entry" = "$storage_link" ] || exit 1
+    done
+    [ -L "$storage_link" ] && [ "$storage_link" -ef "$storage_function" ] &&
+        [ "$(cat "$g/idVendor")" = 0x2237 ] &&
+        [ "$(cat "$g/strings/0x409/manufacturer")" = Kobo ] &&
+        [ "$(cat "$g/configs/c.1/strings/0x409/configuration")" = KOBOeReader ] &&
+        [ -f /mnt/onboard/.kobo/version ] && [ -z "$(cat "$g/UDC")" ] || exit 1
+    cat "$g/idProduct" > "$run/stock-product-id"
+    cat "$g/strings/0x409/product" > "$run/stock-product"
+    borrowed=yes
+    touch "$run/borrowed"
+    rm "$storage_link"
+else
+    mkdir "$g"
+    owned=yes
+    echo 0x2237 > "$g/idVendor"
+    mkdir "$g/strings/0x409" "$g/configs/c.1"
+fi
 # USB identity of the debugging gadget. The firmware sets its own storage ID.
 echo 0x4237 > "$g/idProduct"
-mkdir "$g/strings/0x409"
 serial=$(cut -d, -f1 /mnt/onboard/.kobo/version)
 [ -n "$serial" ]
-echo "$serial" > "$g/strings/0x409/serialnumber"
-echo Kobo > "$g/strings/0x409/manufacturer"
+if [ "$owned" = yes ]; then
+    echo "$serial" > "$g/strings/0x409/serialnumber"
+    echo Kobo > "$g/strings/0x409/manufacturer"
+fi
 echo "NickelADB" > "$g/strings/0x409/product"
-mkdir "$g/configs/c.1" "$g/functions/ffs.wiredadb"
+mkdir "$g/functions/ffs.wiredadb"
 ln -s "$g/functions/ffs.wiredadb" "$g/configs/c.1/ffs.wiredadb"
 mkdir -p /dev/usb-ffs
 mkdir "$ep"
@@ -203,7 +246,10 @@ if [ -f "$run/composite-pending" ]; then
     exec 9>"$run/usb.lock"
     flock -x 9
 fi
-mount -o bind "$base/storage-handoff.sh" "$stock"
+if [ "$helper_mounted" = no ]; then
+    mount -o bind "$base/storage-handoff.sh" "$stock"
+    helper_mounted=yes
+fi
 [ "$stock" -ef "$base/storage-handoff.sh" ] || exit 1
 echo "$udc" > "$g/UDC"
 [ "$request" != enable ] || touch "$markers/enabled"
