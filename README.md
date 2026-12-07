@@ -48,8 +48,12 @@ adb -d shell rm /tmp/nickeladb-example.txt
 ### Debugging a mod
 
 - Run `adb -d shell top` to watch CPU use or `adb -d shell logread` to read the system log.
-- For a screenshot, list the framebuffers with `adb -d shell cat /proc/fb`. Use a capture helper on the reader to map the display framebuffer read-only. Its visible dimensions, pixel format and row length can vary by device. The helper should query `FBIOGET_VSCREENINFO` for dimensions and color layout and `FBIOGET_FSCREENINFO` for the row length in bytes. Have it save the image in `/tmp`, then copy it to your computer with `adb -d pull`.
-- For taps, swipes and long presses, use `adb -d shell cat /proc/bus/input/devices` to find the touchscreen and its event handler. Use an input helper that matches the touchscreen's event protocol, coordinate range and current screen orientation.
+- The `scripts` folder has shell helpers for your computer. They run `adb`, or the binary that `ADB` names. Set `ANDROID_SERIAL` when more than one device is connected.
+  - `scripts/kobo-screenshot.sh screen.bmp` saves the screen as a BMP file. It supports 32-bit framebuffers.
+  - `scripts/kobo-tap.sh X Y [HOLD_MS]` taps the screen at portrait screen pixels. Hold for about 1500 ms for a long press.
+  - `scripts/kobo-power.sh` presses the power button, for example to wake the reader.
+  - `scripts/kobo-touch-log.sh [SECONDS]` records real taps and prints their raw touch coordinates.
+- The tap helper sends the events of a `cyttsp5_mt` touchscreen, as on the Clara BW. By default, touch x is the screen's y and touch y is the screen width minus x, as measured on a Clara BW with firmware 4.46. Set `KOBO_TOUCH_MAP=none` for a panel whose touch coordinates match the screen. On another model, record a tap with `scripts/kobo-touch-log.sh` and compare it with the screenshot first.
 
 ## Compatibility
 
@@ -72,4 +76,4 @@ git submodule update --init
 sh build.sh
 ```
 
-On Linux with `qemu-arm` installed, run `sh tests/check-package.sh` to check the package. You can also download the built package from the NickelADB artifact in GitHub Actions.
+On Linux with `qemu-arm` installed, run `sh tests/check-package.sh` to check the package. Run `sh tests/check-scripts.sh` to check the helpers in `scripts` without a reader. You can also download the built package from the NickelADB artifact in GitHub Actions.
