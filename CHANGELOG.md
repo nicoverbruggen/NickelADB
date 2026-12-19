@@ -4,6 +4,8 @@
 
 - Add a USB debugging panel to compatible firmware 4.23.15505 and later 4.x toolbars. Check the connection, switch ADB on or off, and reopen the USB storage prompt on readers that expose its controls.
 - Report the reader's model to the ADB host, as Nickel names it. `adb devices -l` showed every reader as a Nexus 4.
+- Let ADB reconnect after USB storage eject on readers where Kobo leaves its USB configuration idle. Keep storage mounted if NickelADB cannot start tracking the eject.
+- Add scripts for taking screenshots, sending taps and power button presses, and recording touch coordinates from a computer over ADB.
 
 ## v0.1
 
