@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3
+
+- Fix a freeze that could restart the reader when it tried to enter standby with wired ADB connected on Elipsa and Sage devices (devices with an Allwinner CPU).
+
 ## v0.2
 
 - Add a USB debugging panel to compatible firmware 4.23.15505 and later 4.x toolbars. Check the connection, switch ADB on or off, and reopen the USB storage prompt on readers that expose its controls.

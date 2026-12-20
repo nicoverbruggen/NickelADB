@@ -24,6 +24,8 @@ jobs:
         run: sh tests/check-debug-switch.sh
       - name: Check debugging after a stock USB eject
         run: sh tests/check-ejected-gadget.sh
+      - name: Check USB standby decisions
+        run: sh tests/check-standby.sh
       - name: Build firmware 4 package
         run: sh build.sh
       - name: Install ARM emulator

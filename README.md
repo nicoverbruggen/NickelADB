@@ -26,6 +26,8 @@ If `adb version` already works, use that copy. Android Studio is optional.
 
 On compatible firmware 4.x readers starting with 4.23.15505, tap the ADB icon beside the clock to open **USB debugging**. The icon dims when ADB has no USB connection. A solid icon means a computer has configured the USB connection and the ADB daemon is ready. A slash means debugging is off. Use the switch to turn debugging off or back on. Turning it off closes open ADB shells. The reader remembers the setting after a restart. Eject USB storage before changing it. If Nickel exposes the storage confirmation controls, the panel also offers **Connect to computer…**. Attach a USB data cable and tap it to reopen the Kobo storage prompt. Choose **Connect** to share files or **Cancel** to keep reading. The [Tabler USB icon](https://tabler.io/icons/icon/usb) uses the MIT license. Google’s [Material ADB notification icon](https://github.com/google/material-design-icons/blob/master/src/notification/adb/materialiconsoutlined/24px.svg) uses Apache 2.0.
 
+Some readers keep the kernel awake while USB is connected. During a wired ADB session, NickelADB defers standby while the kernel reports `usb_connecting` as active in `/sys/kernel/debug/wakeup_sources`. If that information or Nickel’s `PowerManager::canSuspend` hook is unavailable, NickelADB leaves standby unchanged.
+
 Run these commands on your computer with one USB debugging device attached. `-d` selects the physical USB device. In an interactive shell, type `exit` to return to your computer.
 
 `adb devices -l` lists the reader model, for example `model:Kobo_Clara_BW`.

@@ -1,5 +1,6 @@
 #include "NickelHook.h"
 #include "quick-settings.h"
+#include "standby.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -111,6 +112,26 @@ static bool removePayload()
     return installPayload() && QProcess::execute("/bin/sh", {SCRIPT, "uninstall"}) == 0;
 }
 
+static bool (*previousCanSuspend)(void *);
+
+extern "C" bool nickelAdbCanSuspend(void *manager)
+{
+    return allowStandby(previousCanSuspend(manager), "/tmp/kobo-wired-adb/ready",
+                        "/sys/kernel/debug/wakeup_sources");
+}
+
+static nh_hook hooks[] = {
+    {
+        .sym = "_ZN12PowerManager10canSuspendEv",
+        .sym_new = "nickelAdbCanSuspend",
+        .lib = "libnickel.so.1.0.0",
+        .out = nh_symoutptr(previousCanSuspend),
+        .desc = "defer standby during a USB wakeup hold",
+        .optional = true,
+    },
+    {},
+};
+
 static nh_info info = {
     .name = "NickelADB",
     .desc = "Marker-controlled USB ADB",
@@ -132,4 +153,4 @@ static nh_dlsym dlsyms[] = {
     },
     {},
 };
-NickelHook(.init = initialize, .info = &info, .dlsym = dlsyms, .uninstall = removePayload)
+NickelHook(.init = initialize, .info = &info, .hook = hooks, .dlsym = dlsyms, .uninstall = removePayload)
