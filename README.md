@@ -69,6 +69,22 @@ Finish any ADB transfers and exit shells that are using user storage. If you dis
 
 To disable ADB, delete `.adds/nickel-adb/enabled` and restart. The plugin contains its daemon and helper files and restores them on startup when ADB is enabled. Re-enabling the plugin through NickelModManager also restores any missing helper files on the next boot. The package installs a keep-file named `.adds/nickel-adb/uninstall`. To uninstall the plugin and its payload, delete that file, safely eject and restart. Leave the plugin enabled in NickelModManager for this restart so it can perform the removal.
 
+### ADB stalls on macOS after reconnecting or ejecting storage
+
+If `adb devices` lists the reader but shell commands hang, run `adb server-status`. If it reports `usb_backend: LIBADBUSB`, try the native USB backend included in [Android Platform-Tools 37.0.3](https://developer.android.com/tools/releases/platform-tools).
+
+Finish any transfers, safely eject mounted storage and unplug the reader before restarting ADB. Restarting the server interrupts all ADB sessions. Disconnect other ADB devices first.
+
+```sh
+adb kill-server
+ADB_USB_LEGACY=1 adb start-server
+adb server-status
+```
+
+Check for `usb_backend: NATIVE`. Reconnect the reader, choose **Cancel** at the storage prompt and run `adb -d shell echo OK`. Repeat the check after the connection has been idle for a minute.
+
+The setting lasts for this server session. To return to the default, follow the same disconnection steps and restart the server with `adb kill-server` followed by `adb start-server`.
+
 ## Build from source
 
 With Docker running, run these commands from the repository root. The first build downloads the toolchain and daemon sources. The package is written to `build/KoboRoot.tgz`.
