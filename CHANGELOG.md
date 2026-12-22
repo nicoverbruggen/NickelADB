@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.4
 
-- Check the USB controller and cable before standby on readers that do not report a USB wakeup source.
+- Keep standby from interrupting wired ADB sessions on older readers such as the Kobo Libra 2. Let the reader enter standby again after you unplug the cable.
+- Document how to switch to the native USB backend in Android Platform-Tools 37.0.3 on macOS if ADB commands hang after reconnecting the reader or ejecting USB storage.
 
 ## v0.3
 

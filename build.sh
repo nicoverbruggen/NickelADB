@@ -40,7 +40,7 @@ cp /usr/share/common-licenses/Apache-2.0 "$app/LICENSE-adbd"
 arm-linux-gnueabihf-strip "$app/adbd"
 cp /src/wired-adb.sh /src/storage-handoff.sh "$app/"
 export PKG_CONFIG_LIBDIR=/tc/qt5/sysroot/usr/lib/pkgconfig
-make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc RCC="/tc/qt5/sysroot/usr/bin/rcc -name nickeladb_payload" VERSION=v0.3 all
+make CROSS_COMPILE=/tc/qt5/bin/ PKG_CONFIG=pkg-config MOC=/tc/qt5/sysroot/usr/bin/moc RCC="/tc/qt5/sysroot/usr/bin/rcc -name nickeladb_payload" VERSION=v0.4 all
 arm-linux-gnueabihf-strip -o "$plugins/libnickeladb.so" libnickeladb.so
 cp "$app/adbd" /out/adbd
 cd "$stage"
