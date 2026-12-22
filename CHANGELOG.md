@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Check the USB controller and cable before standby on readers that do not report a USB wakeup source.
+
 ## v0.3
 
 - Fix a freeze that could restart the reader when it tried to enter standby with wired ADB connected on Elipsa and Sage devices (devices with an Allwinner CPU).

@@ -103,7 +103,7 @@ cleanup() {
     trap - EXIT HUP INT TERM
     set +e
     exec 9>&-
-    rm -f "$run/ready"
+    rm -f "$run/ready" "$run/controller-state" "$run/cable-state"
     if [ -f "$run/composite" ]; then
         # Keep the helper in place until a pending export is safely detached.
         if ! /bin/sh "$base/storage-handoff.sh" cleanup-composite; then
@@ -255,6 +255,25 @@ echo "$udc" > "$g/UDC"
 [ "$request" != enable ] || touch "$markers/enabled"
 if [ -f "$run/composite-pending" ]; then
     mv "$run/composite-pending" "$run/composite"
+fi
+# Keep the standby hook independent of the optional toolbar. Link to the
+# live attributes, not a snapshot of the cable state at startup.
+if [ -r "/sys/class/udc/$udc/state" ]; then
+    ln -s "/sys/class/udc/$udc/state" "$run/controller-state" || :
+    for port in /sys/class/extcon/*/cable.*; do
+        [ -r "$port/name" ] && [ -r "$port/state" ] || continue
+        [ "$(cat "$port/name")" = USB ] || continue
+        ln -s "$port/state" "$run/cable-state" || :
+        break
+    done
+    if [ ! -L "$run/cable-state" ]; then
+        for supply in /sys/class/power_supply/*; do
+            [ -r "$supply/type" ] && [ -r "$supply/online" ] || continue
+            [ "$(cat "$supply/type")" = USB ] || continue
+            ln -s "$supply/online" "$run/cable-state" || :
+            break
+        done
+    fi
 fi
 touch "$run/ready"
 exec 9>&-

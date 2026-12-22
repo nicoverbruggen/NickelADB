@@ -117,7 +117,8 @@ static bool (*previousCanSuspend)(void *);
 extern "C" bool nickelAdbCanSuspend(void *manager)
 {
     return allowStandby(previousCanSuspend(manager), "/tmp/kobo-wired-adb/ready",
-                        "/sys/kernel/debug/wakeup_sources");
+                        "/sys/kernel/debug/wakeup_sources",
+                        "/tmp/kobo-wired-adb/controller-state", "/tmp/kobo-wired-adb/cable-state");
 }
 
 static nh_hook hooks[] = {
@@ -126,7 +127,7 @@ static nh_hook hooks[] = {
         .sym_new = "nickelAdbCanSuspend",
         .lib = "libnickel.so.1.0.0",
         .out = nh_symoutptr(previousCanSuspend),
-        .desc = "defer standby during a USB wakeup hold",
+        .desc = "defer standby during a wired debugging connection or USB wakeup hold",
         .optional = true,
     },
     {},

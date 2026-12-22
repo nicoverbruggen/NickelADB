@@ -41,10 +41,41 @@ static bool usbConnectingActive(FILE *sources)
     return false;
 }
 
-static bool allowStandby(bool allowed, const char *ready, const char *wakeupSources)
+static bool readUsbState(const char *path, char (&value)[32])
+{
+    FILE *file = fopen(path, "r");
+    if (!file)
+        return false;
+    bool ok = fgets(value, sizeof(value), file) && (strchr(value, '\n') || feof(file));
+    fclose(file);
+    if (ok)
+        value[strcspn(value, "\r\n")] = '\0';
+    return ok;
+}
+
+// USB bus suspend does not mean the host unplugged. A stale suspended
+// controller alone must never keep the reader awake on battery.
+static bool wiredHostConnected(const char *controller, const char *cable)
+{
+    char state[32], online[32];
+    if (!readUsbState(controller, state))
+        return false;
+    const bool configured = !strcmp(state, "configured");
+    if (!configured && strcmp(state, "suspended"))
+        return false;
+    if (!readUsbState(cable, online))
+        return configured;
+    // Some PMICs report the port class instead of a Boolean.
+    return !strcmp(online, "1") || !strcmp(online, "2") || !strcmp(online, "4");
+}
+
+static bool allowStandby(bool allowed, const char *ready, const char *wakeupSources,
+                         const char *controller, const char *cable)
 {
     if (!allowed || access(ready, F_OK) != 0)
         return allowed;
+    if (wiredHostConnected(controller, cable))
+        return false;
     FILE *sources = fopen(wakeupSources, "r");
     if (!sources)
         return true;
